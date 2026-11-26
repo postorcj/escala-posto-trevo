@@ -1307,11 +1307,13 @@ function render(){
     const baixos = dias.filter((t,i)=> cobertura[p][i] < min);
     if(baixos.length) itens.push(`<li><b>${NOME_PERIODO[p]}</b> abaixo do mínimo de ${min}: ${baixos.map(ddmm).join(', ')}</li>`);
   });
-  avisosRH(doSetor).forEach(a=> itens.push(`<li>${a}</li>`));
+  const notasRH = avisosRH(doSetor);
+  notasRH.forEach(a=> itens.push(`<li>${a}</li>`));
   avisos12().forEach(a=> itens.push(`<li><b>Configurações da escala 12x36:</b> ${esc(a)} (ajuste no quadro "Configurações da escala 12x36", no fim da página)</li>`));
   if(itens.length){
     al.className = 'alerts no-print';
-    al.innerHTML = `<h3>Pontos para revisar</h3><ul>${itens.join('')}</ul>`;
+    al.innerHTML = `<h3>Pontos para revisar</h3><ul>${itens.join('')}</ul>`
+      + (notasRH.length ? `<div style="margin-top:10px;"><button type="button" class="btn btn-light" id="rh-visto">✓ Já revisei os avisos do RH</button></div>` : '');
   } else {
     al.className = 'alerts ok no-print';
     al.innerHTML = modelo12()
@@ -2898,7 +2900,8 @@ function avisosRH(doSetor){
   const out = [];
   (ui.feriasMsg || []).forEach(m=> out.push(m));
   if(rhRoster.length){
-    const sem = doSetor.filter(e=> !e.rh);
+    const vistos = state.rhSemLigacaoVisto || [];
+    const sem = doSetor.filter(e=> !e.rh && !vistos.includes(e.id));
     if(sem.length) out.push(`<b>Sem ligação com o Painel do RH</b> (as férias lançadas lá não chegam): ${sem.map(e=> esc(e.nome)).join(', ')}. Clique no nome e escolha o funcionário em "Funcionário no Painel do RH".`);
   }
   return out;
@@ -2978,6 +2981,12 @@ document.addEventListener('click', async ev=>{
   try{
     if(b.id==='btn-rh'){ await checarRH(false); return abrirRH(); }
     if(b.id==='nv-rh') return abrirIntegracaoRH(false);
+    if(b.id==='rh-visto'){
+      // some com os avisos do RH; só voltam se chegar férias nova ou funcionário novo sem ligação
+      ui.feriasMsg = [];
+      state.rhSemLigacaoVisto = state.employees.filter(e=> !e.rh).map(e=> e.id);
+      salvar(); render(); return;
+    }
     if(b.id==='nv-rh-nova') return abrirIntegracaoRH(true);
     // botões de copiar desta janela (o do PIN tem o próprio tratamento)
     if(b.dataset.copiar && b.id !== 'nv-copiar' && document.getElementById(b.dataset.copiar)){
