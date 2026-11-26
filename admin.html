@@ -125,6 +125,7 @@ td.c{text-align:center;padding:3px 2px;}
 .cel.T{background:var(--trab);color:var(--trab-ink);}
 .cel.F{background:var(--folga);color:var(--folga-ink);border-color:#F2B8C0;}
 .cel.V{background:var(--ferias);color:var(--ferias-ink);cursor:default;font-size:9px;}
+.cel.A{background:#EDE4FB;color:#5B21B6;cursor:default;font-size:9px;}
 .cel.N{background:var(--trab);color:var(--trab-ink);}
 .cel.D{background:var(--trab);color:var(--trab-ink);}
 .cel.C{background:var(--trab);color:var(--trab-ink);}
@@ -409,6 +410,7 @@ body:not(.travado) .trava{display:none;}
         <span><i style="background:var(--trab);color:var(--trab-ink)">T</i> Trabalha</span>
         <span><i style="background:var(--folga);color:var(--folga-ink)">F</i> Folga</span>
         <span><i style="background:var(--ferias);color:var(--ferias-ink)">FÉ</i> Férias</span>
+        <span><i style="background:#EDE4FB;color:#5B21B6;font-size:8px;">AT</i> Atestado</span>
         <span class="no-print"><i style="background:var(--trab);position:relative;"><b style="position:absolute;top:2px;right:2px;width:5px;height:5px;border-radius:50%;background:var(--indigo-700)"></b></i> Ajustado à mão</span>
       </div>
     </div>
@@ -669,7 +671,8 @@ function gerar12(g){
     const info = d12[e.id];
     for(let t = g.inicio; t <= g.lastSun; t += DAY){
       const k = e.id + '|' + toIso(t);
-      if(emFerias(e, t)){ base[k] = 'V'; continue; }
+      const aus = ausencia(e, t);
+      if(aus){ base[k] = aus; continue; }
       const par = mod(Math.round((t - EPOCH) / DAY), 2) === 0;
       const trabalha = (info.turma === 'A') === par;
       base[k] = trabalha ? (info.turno === 'dia' ? 'D' : 'N') : 'F';
@@ -764,7 +767,8 @@ function periodosCobertura(lista){
   return Object.keys(PERIODOS).filter(p=> lista.some(e=>periodo(e.turno)===p));
 }
 // Letra que aparece na escala: todo dia de trabalho é T (a cor mostra se é dia, noite etc.); folga é F
-const letraDia = s => s==='V' ? 'FÉ' : s==='F' ? 'F' : 'T';
+const letraDia = s => s==='V' ? 'FÉ' : s==='A' ? 'AT' : s==='F' ? 'F' : 'T';
+const AUS = s => s==='V' || s==='A'; // ausente: férias ou atestado
 const NOME_PERIODO = { manha:'Manhã', tarde:'Tarde', noite:'Noite', dia:'Dia' };
 // mínimo de pessoas por período (cada modelo guarda os seus)
 function minimo(setor, p){
@@ -882,8 +886,12 @@ function grupoMenosUsado(setor, turno, ignorarId){
 }
 // Férias: as lançadas aqui no cadastro e as que vêm do Painel do RH (feriasRH)
 function emFeriasManual(e, t){ return !!(e.feriasIni && e.feriasFim && t >= fromIso(e.feriasIni) && t <= fromIso(e.feriasFim)); }
-function emFeriasRH(e, t){ return (e.feriasRH || []).some(p=> t >= fromIso(p.ini) && t <= fromIso(p.fim)); }
-function emFerias(e, t){ return emFeriasManual(e, t) || emFeriasRH(e, t); }
+function noPeriodoRH(e, t, atestado){ return (e.feriasRH || []).some(p=> (p.tipo==='atestado') === atestado && t >= fromIso(p.ini) && t <= fromIso(p.fim)); }
+function emFeriasRH(e, t){ return noPeriodoRH(e, t, false); }
+function emAtestadoRH(e, t){ return noPeriodoRH(e, t, true); }
+// 'V' = férias, 'A' = atestado médico (vindo do RH), null = está disponível. Férias valem mais que atestado.
+function ausencia(e, t){ return emFeriasManual(e, t) || emFeriasRH(e, t) ? 'V' : emAtestadoRH(e, t) ? 'A' : null; }
+function emFerias(e, t){ return !!ausencia(e, t); }
 
 // ---------- gerador da escala ----------
 // Começa 8 semanas antes do mês pra contagem de dias seguidos e o rodízio virem "aquecidos".
@@ -989,7 +997,7 @@ function gerar(mes){
       if(e.id === fsId && estados[5] === 'T') estados[5] = 'C';
       ultimoPar[e.id] = estados.map((s,d)=> s==='F' ? d : '').filter(x=>x!=='').join(',');
       dias.forEach((t,d)=>{
-        const st = ferias[d] ? 'V' : estados[d];
+        const st = ferias[d] ? ausencia(e, t) : estados[d];
         base[e.id + '|' + toIso(t)] = st;
         if(st==='F' || st==='N') cnt[d]++; // na noite ele sai do turno de origem
         run[e.id] = trabalha(st) ? run[e.id]+1 : 0;
@@ -1002,7 +1010,7 @@ function gerar(mes){
 function valor(g, id, t){
   const k = id + '|' + toIso(t);
   const b = g.base[k] || 'T';
-  if(b === 'V') return 'V';
+  if(AUS(b)) return b;
   return state.overrides[k] || b;
 }
 
@@ -1011,7 +1019,7 @@ function conferir(e, g){
   const avisos = [];
   for(let ws = g.firstMon; ws <= g.lastSun; ws += 7*DAY){
     let f=0, v=0;
-    for(let d=0; d<7; d++){ const s = valor(g, e.id, ws+d*DAY); if(s==='F') f++; if(s==='V') v++; }
+    for(let d=0; d<7; d++){ const s = valor(g, e.id, ws+d*DAY); if(s==='F') f++; if(AUS(s)) v++; }
     if(v===0 && f<2) avisos.push(`Semana de ${ddmm(ws)}: ${f} folga${f===1?'':'s'} (mínimo 2)`);
   }
   let run = 0, marcou = false;
@@ -1040,7 +1048,7 @@ function conferir(e, g){
     domTotal++;
     const s = valor(g, e.id, t);
     if(s==='F') domF++;
-    if(s==='V') domV++;
+    if(AUS(s)) domV++;
   }
   if(domF===0 && domV<domTotal) avisos.push('Nenhuma folga em domingo no mês');
   let seq = 0, marcou3 = false;
@@ -1355,13 +1363,13 @@ function render(){
     dias.forEach(t=>{
       const k = e.id + '|' + toIso(t);
       const s = valor(g, e.id, t);
-      const ov = state.overrides[k] && s!=='V';
+      const ov = state.overrides[k] && !AUS(s);
       const txt = letraDia(s);
       const noite = (e.setor==='caixas' && revez() && dow(t)===0) ? 'plantão 19:00 às 06:00' : '22:00 às 06:00';
       const tip = d12
         ? `${ddmm(t)}: ${s==='D'?'plantão do dia, '+horarioDe(e, d12):s==='N'?'plantão da noite, '+horarioDe(e, d12):s==='F'?'folga':'férias'}${ov?' (ajustado à mão)':''}`
         : `${ddmm(t)}: ${s==='T'?'trabalha no turno dele':s==='N'?'noite, '+noite:s==='D'?'plantão do domingo, 07:00 às 19:00':s==='C'?'cobre o caixa à noite, 22:00 às 06:00':s==='F'?'folga':'férias'}${ov?' (ajustado à mão)':''}`;
-      html += `<td class="c ${diaCls(t)}"><button class="cel ${s}${ov?' ov':''}" data-cel="${k}" title="${tip}" ${s==='V'?'disabled':''}>${txt}</button></td>`;
+      html += `<td class="c ${diaCls(t)}"><button class="cel ${s}${ov?' ov':''}" data-cel="${k}" title="${tip}" ${AUS(s)?'disabled':''}>${txt}</button></td>`;
     });
     html += `<td class="domf ${c.domF===0?'zero':''}">${c.domF}</td></tr>`;
   });
@@ -1549,7 +1557,7 @@ function exportarExcel(){
       const itx = intervaloDe(e, d12x, autoX);
       linhas.push([horarioDe(e, d12x), itx ? (itx.indenizado ? itx.texto : itx.ini + ' às ' + itx.fim) : '-', e.nome,
         d12x ? (d12x[e.id].turno==='dia' ? 'Dia' : 'Noite') + ' turma ' + d12x[e.id].turma : e.folgaFixa ? 'Folga fixa' : e.domingo,
-        ...dias.map(t=>{ const s = valor(g, e.id, t); return s==='V' ? 'FÉRIAS' : letraDia(s); }), c.domF]);
+        ...dias.map(t=>{ const s = valor(g, e.id, t); return s==='V' ? 'FÉRIAS' : s==='A' ? 'ATESTADO' : letraDia(s); }), c.domF]);
     });
     linhas.push([]);
     periodosCobertura(lista).forEach(p=>{
@@ -1622,6 +1630,7 @@ function exportarPdf(meses, setores){
     D:{fill:[187,235,204], text:[20,95,52]},
     C:{fill:[187,235,204], text:[20,95,52]},
     'FÉ':{fill:[253,240,213], text:[154,91,10]},
+    'AT':{fill:[233,221,250], text:[91,33,182]},
   };
   const geradoEm = 'Gerado em ' + new Date().toLocaleDateString('pt-BR');
   let primeira = true;
@@ -1646,10 +1655,10 @@ function exportarPdf(meses, setores){
       doc.text(titulo.charAt(0).toUpperCase() + titulo.slice(1), 8, 17);
       doc.setFontSize(7.5); doc.setTextColor(94,102,128);
       doc.text(modelo12()
-        ? 'T = trabalha (dia ' + horario12(setor).dia + ' · noite ' + horario12(setor).noite + ')   F = folga   FÉ = férias   ·   Turma A: dias ' + diasDaTurma('A', mes) + '   Turma B: dias ' + diasDaTurma('B', mes)
+        ? 'T = trabalha (dia ' + horario12(setor).dia + ' · noite ' + horario12(setor).noite + ')   F = folga   FÉ = férias   AT = atestado   ·   Turma A: dias ' + diasDaTurma('A', mes) + '   Turma B: dias ' + diasDaTurma('B', mes)
         : setor==='caixas' && revez()
-        ? 'T = trabalha (no domingo, plantões de 07:00 às 19:00 e 19:00 às 06:00)   F = folga   FÉ = férias'
-        : 'T = trabalha   F = folga   FÉ = férias', 8, 22);
+        ? 'T = trabalha (no domingo, plantões de 07:00 às 19:00 e 19:00 às 06:00)   F = folga   FÉ = férias   AT = atestado'
+        : 'T = trabalha   F = folga   FÉ = férias   AT = atestado', 8, 22);
       const fsPdf = setor==='caixas' ? frentistaSabado() : null;
       if(fsPdf){
         const f = state.employees.find(x=>x.id===fsPdf);
@@ -1680,7 +1689,7 @@ function exportarPdf(meses, setores){
         const hr = partesTurno(horarioDe(e, d12p));
         const itp = intervaloDe(e, d12p, autoPdf);
         const intTxt = itp ? (itp.indenizado ? (itp.semIntervalo ? '\nSem intervalo' : '\nInt. indenizado') : '\nInt. ' + itp.ini + '-' + itp.fim) : '';
-        body.push([e.nome + '\n' + extra.replace(/^ · /, ''), hr[0] + ' às ' + hr[1] + intTxt, ...dias.map(t=>{ const s = valor(g, e.id, t); return { content: letraDia(s), codigo: s==='V' ? 'FÉ' : s }; }), String(conferir(e, g).domF)]);
+        body.push([e.nome + '\n' + extra.replace(/^ · /, ''), hr[0] + ' às ' + hr[1] + intTxt, ...dias.map(t=>{ const s = valor(g, e.id, t); return { content: letraDia(s), codigo: AUS(s) ? letraDia(s) : s }; }), String(conferir(e, g).domF)]);
         meta.push({ tipo:'func', n: meta.filter(x=>x.tipo==='func').length });
       });
       periodosCobertura(lista).forEach(p=>{
@@ -1780,7 +1789,7 @@ document.addEventListener('click', ev=>{
     const [id, iso] = k.split('|');
     const t = fromIso(iso);
     const atual = valor(g, id, t);
-    if(atual==='V') return;
+    if(AUS(atual)) return;
     // folga <-> trabalho; se o dia original era de noite (N), voltar pro trabalho volta pra noite
     const novo = atual==='F' ? (['N','D','C'].includes(g.base[k]) ? g.base[k] : 'T') : 'F';
     if(novo === g.base[k]) delete state.overrides[k]; else state.overrides[k] = novo;
@@ -2027,6 +2036,7 @@ async function entrarNuvem(ev){
 function descreverDia(e, s, t, d12, it){
   if(s==='F') return { s, txt:'Folga', h:'', i:'' };
   if(s==='V') return { s, txt:'Férias', h:'', i:'' };
+  if(s==='A') return { s, txt:'Atestado médico', h:'', i:'' };
   const int = it && !it.indenizado ? it.ini + ' às ' + it.fim : '';
   if(modelo12()){
     if(s==='D') return { s, txt:'Plantão do dia', h:horarioDe(e, d12), i:int };
@@ -2062,9 +2072,9 @@ function montarPublicacao(mes){
     const dias = [];
     for(let t = g.first; t <= g.last; t += DAY){
       const d = descreverDia(e, valor(g, e.id, t), t, d12, it);
-      if(g0 && d.s==='V' && emFeriasRH(e, t) && !emFeriasManual(e, t)){
+      if(g0 && AUS(d.s) && (emFeriasRH(e, t) || emAtestadoRH(e, t)) && !emFeriasManual(e, t)){
         const o = descreverDia(e, valor(g0, e.id, t), t, d12, it);
-        if(o.s !== 'V') d.rhOrig = { s:o.s, txt:o.txt, h:o.h, i:o.i };
+        if(!AUS(o.s)) d.rhOrig = { s:o.s, txt:o.txt, h:o.h, i:o.i };
       }
       dias.push({ d: new Date(t).getUTCDate(), w: dow(t), ...d });
     }
@@ -2297,7 +2307,7 @@ function montarRelDias(de, ate, setor, ordem, separar, lado){
       const it = intervaloDe(e, d12, autoI);
       const d = descreverDia(e, valor(g, e.id, t), t, d12, it);
       const linha = { nome:e.nome, setor:e.setor, situacao:d.txt, horario:d.h, intervalo:d.i || (it && it.indenizado && d.h ? it.texto : ''), codigo:d.s, turma: d12 ? d12[e.id].turma : '' };
-      (d.s==='F' || d.s==='V' ? fora : trab).push(linha);
+      (d.s==='F' || AUS(d.s) ? fora : trab).push(linha);
     });
     if(lado){
       // lado a lado: cada turma com todos os seus (quem folga aparece como "Folga")
@@ -2384,7 +2394,7 @@ function htmlRelatorio(r){
     <div class="rel-dia">
       <h4>${tituloData(d.t)} <span>${d.total} trabalhando</span></h4>
       ${d.lados ? htmlLados(d.lados, comSetor) : d.grupos.map(gp=>`${gp.titulo?`<h5 class="rel-sub">${esc(gp.titulo)}</h5>`:''}${htmlTabelaRel(gp.linhas, comSetor && !gp.titulo)}`).join('')}
-      ${d.fora.length ? `<div class="nv-msg" style="margin-top:6px;"><b>De folga:</b> ${d.fora.map(f=>esc(f.nome.split(' ').slice(0,2).join(' ')) + (f.codigo==='V'?' (férias)':'')).join(', ')}</div>` : ''}
+      ${d.fora.length ? `<div class="nv-msg" style="margin-top:6px;"><b>De folga:</b> ${d.fora.map(f=>esc(f.nome.split(' ').slice(0,2).join(' ')) + (f.codigo==='V'?' (férias)':f.codigo==='A'?' (atestado)':'')).join(', ')}</div>` : ''}
     </div>`).join('');
 }
 
@@ -2616,7 +2626,7 @@ function pdfRelatorio(){
       else d.grupos.forEach(gp=> tabela(gp.linhas, gp.titulo, r.setor==='todos' && !gp.titulo));
       if(d.fora.length){
         doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(94,102,128);
-        const txt = doc.splitTextToSize('De folga: ' + d.fora.map(f=>f.nome.split(' ').slice(0,2).join(' ') + (f.codigo==='V'?' (férias)':'')).join(', '), W - 20);
+        const txt = doc.splitTextToSize('De folga: ' + d.fora.map(f=>f.nome.split(' ').slice(0,2).join(' ') + (f.codigo==='V'?' (férias)':f.codigo==='A'?' (atestado)':'')).join(', '), W - 20);
         if(y + txt.length*4 > H - 12){ doc.addPage(); cabecalho(); y = 23; }
         doc.text(txt, 10, y + 3); y += txt.length * 4 + 4;
       }
@@ -2640,7 +2650,7 @@ function dadosDash(iso, setor){
     filtrarSetor(state.employees, setor).forEach(e=>{
       const it = intervaloDe(e, d12, autoI);
       const d = descreverDia(e, valor(g, e.id, tt), tt, d12, it);
-      if(!d.h){ if(off===0) folga.push({ nome:e.nome, setor:e.setor, ferias: d.s==='V' }); return; }
+      if(!d.h){ if(off===0) folga.push({ nome:e.nome, setor:e.setor, ferias: AUS(d.s) }); return; }
       const [a, b] = partesTurno(d.h);
       const ini = minutos(a) + off * 1440, fim = ini + (mod(minutos(b) - minutos(a), 1440) || 1440);
       if(fim <= 0 || ini >= 1440) return;
@@ -2742,7 +2752,7 @@ function htmlDash(D){
   }
   const kpis = `<div class="dash-kpis">${agora}
     <div class="kpi"><div class="rot">Plantões no dia</div><div class="val">${doDia.length}</div><div class="det">${D.setores.map(st=>`${SETORES[st].split(' /')[0]} ${doDia.filter(p=>p.setor===st).length}`).join(' · ')}</div></div>
-    <div class="kpi"><div class="rot">De folga</div><div class="val">${D.folga.length - ferias}</div><div class="det">${ferias ? ferias + ' de férias' : 'ninguém de férias'}</div></div>
+    <div class="kpi"><div class="rot">De folga</div><div class="val">${D.folga.length - ferias}</div><div class="det">${ferias ? ferias + ' de férias ou atestado' : 'ninguém de férias'}</div></div>
     <div class="kpi"><div class="rot">Mais gente ao mesmo tempo</div><div class="val">${max}</div><div class="det">das ${faixaM(kMax*DASH_PASSO, fimTrecho(kMax, x=>x.trab.length===max))}</div></div>
     <div class="kpi"><div class="rot">Menor cobertura</div><div class="val">${min}</div><div class="det">das ${faixaM(kMin*DASH_PASSO, fimTrecho(kMin, x=>x.trab.length===min))}</div></div>
     <div class="kpi"><div class="rot">Intervalos no dia</div><div class="val">${nPausas}</div><div class="det">até ${maxPausa} ao mesmo tempo</div></div>
@@ -2828,6 +2838,7 @@ const setorDoCargo = c => /caixa/i.test(c||'') ? 'caixas' : 'pista';
 const cargoDaEscala = c => /caixa|frentista|pista|lavador|trocador/i.test(c||'');
 const dataBR = iso => iso ? iso.slice(8,10) + '/' + iso.slice(5,7) + '/' + iso.slice(0,4) : '';
 const periodoBR = p => p.ini === p.fim ? dataBR(p.ini) : dataBR(p.ini) + ' a ' + dataBR(p.fim);
+const ausenciaBR = p => (p.tipo==='atestado' ? 'atestado ' : 'férias ') + periodoBR(p);
 
 // distância entre dois nomes (letras trocadas, faltando ou sobrando), para achar o mesmo nome escrito diferente
 function distancia(a, b){
@@ -2866,7 +2877,7 @@ function aplicarRosterRH(){
     }
     const x = porRh[e.rh];
     if(!x) return; // ainda não veio do RH: mantém o que tinha
-    const novo = x.periodos.map(p=> ({ ini:p.ini, fim:p.fim }));
+    const novo = x.periodos.map(p=> p.tipo==='atestado' ? { ini:p.ini, fim:p.fim, tipo:'atestado' } : { ini:p.ini, fim:p.fim });
     if(JSON.stringify(novo) !== JSON.stringify(e.feriasRH || [])){ e.feriasRH = novo; res.mudou = true; res.alterados.push({ nome:e.nome, periodos:novo }); }
   });
   return res;
@@ -2887,7 +2898,7 @@ async function aplicarFeriasRHAgora(forcarServidor){
     const hoje = hojeIsoDia();
     res.alterados.forEach(a=>{
       const vem = a.periodos.filter(p=> p.fim >= hoje);
-      msgs.push(`<b>Férias vindas do RH:</b> <b>${esc(a.nome)}</b>: ${vem.length ? 'férias ' + vem.map(periodoBR).join(', ') : 'sem férias marcadas'}. A equipe já vê no app.`);
+      msgs.push(`<b>Vindo do RH:</b> <b>${esc(a.nome)}</b>: ${vem.length ? vem.map(ausenciaBR).join(', ') : 'sem férias nem atestado marcados'}. A equipe já vê no app.`);
     });
     if(res.ligados.length) msgs.push('<b>Ligados ao Painel do RH pelo nome:</b> ' + res.ligados.map(esc).join(', ') + '. Se algum estiver errado, troque no cadastro do funcionário.');
     ui.feriasMsg = msgs;
@@ -2917,8 +2928,8 @@ function campoRH(e){
   return `<div class="field"><label for="m-rh">Funcionário no Painel do RH</label>
       <select id="m-rh"><option value="" ${atual===''?'selected':''}>Automático (pelo nome)</option><option value="-" ${atual==='-'?'selected':''}>Não ligar ao RH</option>${ops}
         ${atual && atual !== '-' && !rhRoster.some(x=> x.rh===atual) ? `<option value="${esc(atual)}" selected>Ligado (código ${esc(atual)})</option>` : ''}</select>
-      <div class="hint">As férias lançadas no Painel do RH entram sozinhas na escala deste funcionário.</div></div>
-    ${fer.length ? `<div class="ferias-rh"><b>Férias lançadas no RH:</b> ${fer.map(periodoBR).join(' · ')}</div>` : ''}`;
+      <div class="hint">As férias e os atestados lançados no Painel do RH entram sozinhos na escala deste funcionário.</div></div>
+    ${fer.length ? `<div class="ferias-rh"><b>Lançado no RH:</b> ${fer.map(ausenciaBR).join(' · ')}</div>` : ''}`;
 }
 
 async function checarRH(abrir){
