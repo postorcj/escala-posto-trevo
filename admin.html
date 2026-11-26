@@ -188,6 +188,10 @@ tfoot .lbl{display:flex;align-items:center;justify-content:space-between;gap:6px
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
 .check{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;}
 .check input{width:16px;height:16px;accent-color:var(--indigo-700);}
+.rh-item{border:1px solid #E3E6EF;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px}
+.rh-acoes{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
+#btn-rh b{background:var(--indigo-950,#1b1f3b);color:#fff;border-radius:999px;padding:1px 8px;margin-left:4px;font-size:12px}
+.ferias-rh{font-size:12px;line-height:1.5;background:var(--ferias);color:var(--ferias-ink);border-radius:8px;padding:8px 10px;}
 .btn-nuvem{background:#fff;color:var(--indigo-950);display:inline-flex;align-items:center;gap:7px;}
 .btn-nuvem:hover{background:#EEF0FB;}
 .nv-dot{width:9px;height:9px;border-radius:50%;background:#9AA1B5;flex:none;}
@@ -340,6 +344,7 @@ body:not(.travado) .trava{display:none;}
     </div>
     <div class="top-actions">
       <button class="btn btn-nuvem" id="btn-nuvem" title="Salvar na nuvem, publicar e gerenciar acessos"><span class="nv-dot" id="nv-dot"></span><span id="nv-txt">Nuvem: desconectado</span></button>
+      <button class="btn btn-amber" id="btn-rh" hidden title="Funcionários aprovados ou desligados no Painel do RH">Novos do RH <b id="rh-n">0</b></button>
       <button class="btn btn-dark" id="btn-novo">+ Novo funcionário</button>
       <button class="btn btn-dark" id="btn-dash">Dashboard</button>
       <button class="btn btn-dark" id="btn-rel">Relatórios</button>
@@ -875,10 +880,10 @@ function grupoMenosUsado(setor, turno, ignorarId){
   });
   return GRUPOS.slice().sort((a,b)=>cont[a]-cont[b])[0];
 }
-function emFerias(e, t){
-  if(!e.feriasIni || !e.feriasFim) return false;
-  return t >= fromIso(e.feriasIni) && t <= fromIso(e.feriasFim);
-}
+// Férias: as lançadas aqui no cadastro e as que vêm do Painel do RH (feriasRH)
+function emFeriasManual(e, t){ return !!(e.feriasIni && e.feriasFim && t >= fromIso(e.feriasIni) && t <= fromIso(e.feriasFim)); }
+function emFeriasRH(e, t){ return (e.feriasRH || []).some(p=> t >= fromIso(p.ini) && t <= fromIso(p.fim)); }
+function emFerias(e, t){ return emFeriasManual(e, t) || emFeriasRH(e, t); }
 
 // ---------- gerador da escala ----------
 // Começa 8 semanas antes do mês pra contagem de dias seguidos e o rodízio virem "aquecidos".
@@ -1302,6 +1307,7 @@ function render(){
     const baixos = dias.filter((t,i)=> cobertura[p][i] < min);
     if(baixos.length) itens.push(`<li><b>${NOME_PERIODO[p]}</b> abaixo do mínimo de ${min}: ${baixos.map(ddmm).join(', ')}</li>`);
   });
+  avisosRH(doSetor).forEach(a=> itens.push(`<li>${a}</li>`));
   avisos12().forEach(a=> itens.push(`<li><b>Configurações da escala 12x36:</b> ${esc(a)} (ajuste no quadro "Configurações da escala 12x36", no fim da página)</li>`));
   if(itens.length){
     al.className = 'alerts no-print';
@@ -1442,6 +1448,7 @@ function abrirModal(id){
           <div class="field"><label for="m-fer-ini">Férias: início</label><input type="date" id="m-fer-ini" value="${e?esc(e.feriasIni||''):''}"></div>
           <div class="field"><label for="m-fer-fim">Férias: fim</label><input type="date" id="m-fer-fim" value="${e?esc(e.feriasFim||''):''}"></div>
         </div>
+        ${campoRH(e)}
         <div class="modal-actions">
           ${e ? `<button type="button" class="btn btn-danger" id="m-excluir">Excluir</button>` : '<span></span>'}
           <div><button type="button" class="btn btn-light" id="m-cancelar">Cancelar</button><button type="submit" class="btn btn-amber">Salvar</button></div>
@@ -1493,6 +1500,9 @@ function salvarModal(ev){
   const id = ui.editId || (Math.max(0, ...state.employees.map(x=>x.id)) + 1);
   const domingo = document.getElementById('m-domingo').value || grupoMenosUsado(setor, turno, id);
   const dados = { id, nome, setor, turno, folgaFixa, feriasIni, feriasFim, domingo, h12, intervalos };
+  const selRH = document.getElementById('m-rh');
+  const rhAntes = e0 ? (e0.rh || '') : '';
+  if(selRH){ dados.rh = selRH.value; if(dados.rh !== rhAntes) ui.rhReaplicar = true; }
   if(ui.editId){
     state.employees = state.employees.map(x=> x.id===id ? {...x, ...dados} : x);
   } else {
@@ -1507,6 +1517,7 @@ function salvarModal(ev){
   if(t12 || tu12) manual[id] = { ...(manual[id]||{}), ...(t12 ? {turno:t12} : {}), ...(tu12 ? {turma:tu12} : {}) };
   else delete manual[id];
   salvar(); fecharModal(); render();
+  if(ui.rhReaplicar){ ui.rhReaplicar = false; aplicarFeriasRHAgora(true); }
 }
 
 function excluir(){
@@ -1948,6 +1959,7 @@ async function baixarNuvem(){
     nuvem.versao = r.versao; guardarNuvem();
     render();
     statusNuvem('ok', 'atualizado');
+    checarRH(true);
     return 'carregou';
   }
   // nuvem vazia: sobe a escala deste aparelho
@@ -1955,6 +1967,7 @@ async function baixarNuvem(){
   const s = await api('estadoSalvar', { estado: JSON.stringify(state), base: nuvem.versao });
   if(!s.ok) throw new Error(s.erro || 'Não consegui salvar na nuvem.');
   nuvem.versao = s.versao; guardarNuvem(); statusNuvem('ok', 'salvo');
+  checarRH(true);
   return 'enviou';
 }
 
@@ -1988,6 +2001,7 @@ function abrirNuvem(msg, tipo){
       <button class="btn btn-dark" id="nv-acessos">Senhas dos colaboradores</button>
       <button class="btn btn-light" id="nv-recarregar">Recarregar da nuvem</button>
       <button class="btn btn-light" id="nv-senha-admin">Trocar minha senha</button>
+      <button class="btn btn-light" id="nv-rh">Integração com o Painel RH</button>
     </div>
     <div class="modal-actions"><button class="btn btn-danger" id="nv-sair">Sair do painel</button><button class="btn btn-light" id="m-cancelar">Fechar</button></div>`);
 }
@@ -2033,12 +2047,23 @@ function infoEscala(e, d12, mes){
 }
 function montarPublicacao(mes){
   const g = gerar(mes), d12 = modelo12() ? distribuicao12() : null, autoI = intervalosAuto(d12);
+  // escala do mês sem as férias do RH: guarda como seria cada dia, para o servidor desfazer se o RH cancelar as férias
+  let g0 = null;
+  if(state.employees.some(e=> (e.feriasRH||[]).length)){
+    const guarda = state.employees.map(e=> e.feriasRH);
+    state.employees.forEach(e=>{ e.feriasRH = []; });
+    try{ g0 = gerar(mes); } finally { state.employees.forEach((e,i)=>{ e.feriasRH = guarda[i]; }); }
+  }
   const lista = [];
   state.employees.forEach(e=>{
     const it = intervaloDe(e, d12, autoI);
     const dias = [];
     for(let t = g.first; t <= g.last; t += DAY){
       const d = descreverDia(e, valor(g, e.id, t), t, d12, it);
+      if(g0 && d.s==='V' && emFeriasRH(e, t) && !emFeriasManual(e, t)){
+        const o = descreverDia(e, valor(g0, e.id, t), t, d12, it);
+        if(o.s !== 'V') d.rhOrig = { s:o.s, txt:o.txt, h:o.h, i:o.i };
+      }
       dias.push({ d: new Date(t).getUTCDate(), w: dow(t), ...d });
     }
     lista.push({
@@ -2788,6 +2813,207 @@ document.addEventListener('click', ev=>{
   if(b.id==='rel-tela-pdf') pdfRelatorio();
   if(b.id==='rel-tela-fechar') fecharRelTela();
 });
+
+// =====================================================================
+// PAINEL DO RH
+// 1) Quando o RH aprova, cadastra, reintegra ou desliga alguém, o aviso cai em "Novos do RH".
+// 2) Férias lançadas no RH entram sozinhas na escala (lista que o servidor recebe do RH).
+// =====================================================================
+let rhPend = [], rhAvisado = false, rhRoster = [];
+const normNome = s => String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+const naEscala = nome => state.employees.find(e=> normNome(e.nome)===normNome(nome));
+const setorDoCargo = c => /caixa/i.test(c||'') ? 'caixas' : 'pista';
+const cargoDaEscala = c => /caixa|frentista|pista|lavador|trocador/i.test(c||'');
+const dataBR = iso => iso ? iso.slice(8,10) + '/' + iso.slice(5,7) + '/' + iso.slice(0,4) : '';
+const periodoBR = p => p.ini === p.fim ? dataBR(p.ini) : dataBR(p.ini) + ' a ' + dataBR(p.fim);
+
+// distância entre dois nomes (letras trocadas, faltando ou sobrando), para achar o mesmo nome escrito diferente
+function distancia(a, b){
+  if(Math.abs(a.length - b.length) > 3) return 99;
+  let ant = Array.from({ length: b.length + 1 }, (_, j)=> j);
+  for(let i = 1; i <= a.length; i++){
+    const cur = [i];
+    for(let j = 1; j <= b.length; j++) cur[j] = Math.min(ant[j] + 1, cur[j-1] + 1, ant[j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+    ant = cur;
+  }
+  return ant[b.length];
+}
+// funcionário do RH que corresponde a este da escala: nome igual, ou quase igual (até 2 letras de diferença) e único
+function candidatoRH(e, usados){
+  const n = normNome(e.nome), livres = rhRoster.filter(x=> !usados.has(x.rh));
+  const iguais = livres.filter(x=> normNome(x.nome) === n);
+  if(iguais.length === 1) return iguais[0];
+  if(iguais.length > 1) return null;
+  const perto = livres.filter(x=> distancia(normNome(x.nome), n) <= 2);
+  return perto.length === 1 ? perto[0] : null;
+}
+// liga funcionários ao RH e copia as férias de cada um; devolve o que mudou
+function aplicarRosterRH(){
+  const res = { mudou:false, ligados:[], alterados:[] };
+  if(!rhRoster.length) return res;
+  const porRh = {}; rhRoster.forEach(x=> porRh[x.rh] = x);
+  const usados = new Set(state.employees.map(e=> e.rh).filter(x=> x && x !== '-'));
+  state.employees.forEach(e=>{
+    if(!e.rh){
+      const c = candidatoRH(e, usados);
+      if(c){ e.rh = c.rh; usados.add(c.rh); res.mudou = true; res.ligados.push(e.nome + (normNome(c.nome) !== normNome(e.nome) ? ' (no RH: ' + c.nome + ')' : '')); }
+    }
+    if(!e.rh || e.rh === '-'){
+      if((e.feriasRH || []).length){ e.feriasRH = []; res.mudou = true; res.alterados.push({ nome:e.nome, periodos:[] }); }
+      return;
+    }
+    const x = porRh[e.rh];
+    if(!x) return; // ainda não veio do RH: mantém o que tinha
+    const novo = x.periodos.map(p=> ({ ini:p.ini, fim:p.fim }));
+    if(JSON.stringify(novo) !== JSON.stringify(e.feriasRH || [])){ e.feriasRH = novo; res.mudou = true; res.alterados.push({ nome:e.nome, periodos:novo }); }
+  });
+  return res;
+}
+async function sincronizarFeriasRH(){
+  if(!nuvem.token) return;
+  try{
+    const r = await api('rhFeriasLista'); if(!r.ok) return;
+    rhRoster = (r.lista || []).slice().sort((a,b)=> a.nome.localeCompare(b.nome));
+    aplicarFeriasRHAgora(false);
+  }catch(e){}
+}
+// aplica a lista do RH; com vínculos novos, pede ao servidor para marcar as férias nas escalas já publicadas
+async function aplicarFeriasRHAgora(forcarServidor){
+  const res = aplicarRosterRH();
+  if(res.mudou){
+    const msgs = [];
+    const hoje = hojeIsoDia();
+    res.alterados.forEach(a=>{
+      const vem = a.periodos.filter(p=> p.fim >= hoje);
+      msgs.push(`<b>Férias vindas do RH:</b> <b>${esc(a.nome)}</b>: ${vem.length ? 'férias ' + vem.map(periodoBR).join(', ') : 'sem férias marcadas'}. A equipe já vê no app.`);
+    });
+    if(res.ligados.length) msgs.push('<b>Ligados ao Painel do RH pelo nome:</b> ' + res.ligados.map(esc).join(', ') + '. Se algum estiver errado, troque no cadastro do funcionário.');
+    ui.feriasMsg = msgs;
+    salvar(); render();
+  }
+  if(res.ligados.length || forcarServidor){ try{ await enviarNuvem(); await api('rhFeriasReaplicar'); }catch(e){} }
+}
+// avisos do RH no quadro de "Pontos para revisar"
+function avisosRH(doSetor){
+  const out = [];
+  (ui.feriasMsg || []).forEach(m=> out.push(m));
+  if(rhRoster.length){
+    const sem = doSetor.filter(e=> !e.rh);
+    if(sem.length) out.push(`<b>Sem ligação com o Painel do RH</b> (as férias lançadas lá não chegam): ${sem.map(e=> esc(e.nome)).join(', ')}. Clique no nome e escolha o funcionário em "Funcionário no Painel do RH".`);
+  }
+  return out;
+}
+// campo do cadastro: com quem este funcionário está ligado no RH, e as férias que vieram de lá
+function campoRH(e){
+  if(!rhRoster.length && !(e && e.rh)) return '';
+  const atual = e ? (e.rh || '') : '';
+  const usados = new Set(state.employees.filter(x=> !e || x.id !== e.id).map(x=> x.rh).filter(Boolean));
+  const ops = rhRoster.map(x=> `<option value="${esc(x.rh)}" ${atual===x.rh?'selected':''}>${esc(x.nome)}${usados.has(x.rh)?' (já ligado a outro)':''}</option>`).join('');
+  const hoje = hojeIsoDia();
+  const fer = e ? (e.feriasRH || []).filter(p=> p.fim >= hoje) : [];
+  return `<div class="field"><label for="m-rh">Funcionário no Painel do RH</label>
+      <select id="m-rh"><option value="" ${atual===''?'selected':''}>Automático (pelo nome)</option><option value="-" ${atual==='-'?'selected':''}>Não ligar ao RH</option>${ops}
+        ${atual && atual !== '-' && !rhRoster.some(x=> x.rh===atual) ? `<option value="${esc(atual)}" selected>Ligado (código ${esc(atual)})</option>` : ''}</select>
+      <div class="hint">As férias lançadas no Painel do RH entram sozinhas na escala deste funcionário.</div></div>
+    ${fer.length ? `<div class="ferias-rh"><b>Férias lançadas no RH:</b> ${fer.map(periodoBR).join(' · ')}</div>` : ''}`;
+}
+
+async function checarRH(abrir){
+  if(!nuvem.token) return;
+  sincronizarFeriasRH();
+  try{
+    const r = await api('rhPendentes'); if(!r.ok) return;
+    rhPend = r.pendentes || [];
+    const b = document.getElementById('btn-rh');
+    if(b){ b.hidden = !rhPend.length; document.getElementById('rh-n').textContent = rhPend.length; }
+    if(abrir && rhPend.length && !rhAvisado && !document.body.classList.contains('travado')){ rhAvisado = true; abrirRH(); }
+  }catch(e){}
+}
+function abrirRH(msg){
+  const item = p => {
+    const ja = naEscala(p.nome);
+    const topo = `<div><b>${esc(p.nome)}</b><div style="font-size:12.5px;color:var(--ink-soft)">${esc(p.cargo || 'Sem cargo')}${p.aprendiz ? ' · jovem aprendiz' : ''} · ${p.tipo==='desligado' ? 'desligado' : 'aprovado'} no RH em ${esc(p.quando)}</div></div>`;
+    if(p.tipo==='desligado') return `<div class="rh-item">${topo}
+      ${ja ? `<div class="rh-acoes"><button class="btn btn-danger" data-rhrem="${esc(p.id)}">Remover da escala</button><button class="btn btn-light" data-rhign="${esc(p.id)}">Manter</button></div>`
+           : `<div class="rh-acoes"><span style="font-size:12.5px;color:var(--ink-soft)">Não está na escala.</span><button class="btn btn-light" data-rhok="${esc(p.id)}">Ok</button></div>`}</div>`;
+    if(ja) return `<div class="rh-item">${topo}<div class="rh-acoes"><span style="font-size:12.5px;color:var(--ink-soft)">Já está na escala (${ja.setor==='caixas'?'Caixas':'Pista'}, ${esc(ja.turno)}).</span><button class="btn btn-light" data-rhok="${esc(p.id)}">Ok</button></div></div>`;
+    const st = setorDoCargo(p.cargo);
+    return `<div class="rh-item">${topo}
+      ${cargoDaEscala(p.cargo) ? '' : '<div class="nv-msg" style="margin:6px 0 0;font-size:12.5px">Cargo fora da pista e do caixa: confira se entra na escala.</div>'}
+      <div class="row2" style="margin-top:8px">
+        <div class="field"><label>Setor</label><select data-rhsetor="${esc(p.id)}"><option value="pista"${st==='pista'?' selected':''}>Pista</option><option value="caixas"${st==='caixas'?' selected':''}>Caixas</option></select></div>
+        <div class="field"><label>Horário no 5x2</label><select data-rhturno="${esc(p.id)}">${TURNOS.map(t=>`<option${t==='06:00 às 14:00'?' selected':''}>${esc(t)}</option>`).join('')}</select></div>
+      </div>
+      <div class="rh-acoes"><button class="btn btn-amber" data-rhadd="${esc(p.id)}">Adicionar à escala</button><button class="btn btn-light" data-rhign="${esc(p.id)}">Não entra na escala</button></div></div>`;
+  };
+  modalNuvem(`
+    ${msg ? `<div class="nv-msg ok">${esc(msg)}</div>` : ''}
+    ${rhPend.length ? `<div class="nv-msg">Funcionários aprovados ou desligados no Painel do RH. Escolha o setor e o horário e adicione; depois dá para ajustar tudo em Editar.</div>
+      ${rhPend.map(item).join('')}` : '<div class="nv-msg ok">Nada pendente. Quando o RH aprovar alguém, ele aparece aqui.</div>'}
+    <div class="modal-actions"><span></span><button class="btn btn-light" id="m-cancelar">Fechar</button></div>`, 'Novos do Painel RH');
+}
+async function resolverRH(id, status, msg){
+  const r = await api('rhResolver', { id, status });
+  if(!r.ok && !r.sair) return alert(r.erro || 'Não consegui marcar o aviso.');
+  rhPend = rhPend.filter(p=> p.id!==id);
+  const b = document.getElementById('btn-rh'); if(b){ b.hidden = !rhPend.length; document.getElementById('rh-n').textContent = rhPend.length; }
+  abrirRH(msg);
+}
+async function abrirIntegracaoRH(nova){
+  if(nova && !confirm('Gerar uma chave nova? A chave antiga para de funcionar e você terá de colar a nova no Painel do RH.')) return;
+  const r = await api('rhChave', nova ? { nova:true } : {});
+  if(!r.ok) return alert(r.erro || 'Não consegui pegar a chave.');
+  modalNuvem(`
+    <div class="nv-msg">Com isso, quem for aprovado, cadastrado ou desligado no <b>Painel do RH</b> aparece aqui em <b>Novos do RH</b>, com nome e cargo, e as <b>férias</b> lançadas lá entram sozinhas na escala.</div>
+    <div class="field"><label>1. Endereço da escala</label><input readonly value="${esc(nuvem.url)}" id="rh-url"></div>
+    <button class="btn btn-light" data-copiar="rh-url">Copiar endereço</button>
+    <div class="field"><label>2. Chave da escala</label><input readonly value="${esc(r.chave)}" id="rh-chave"></div>
+    <button class="btn btn-light" data-copiar="rh-chave">Copiar chave</button>
+    <div class="nv-msg">3. No Painel do RH, abra <b>Configurações → Integração com a escala</b>, cole os dois, clique em <b>Salvar</b> e depois em <b>Testar conexão</b>. Não passe a chave para ninguém.</div>
+    ${rhRoster.length ? `<div class="nv-msg ok">${rhRoster.length} funcionários do RH já chegaram com as férias.</div>` : ''}
+    <div class="modal-actions"><button class="btn btn-danger" id="nv-rh-nova">Gerar chave nova</button><button class="btn btn-light" id="nv-voltar">Voltar</button></div>`, 'Integração com o Painel RH');
+}
+document.addEventListener('click', async ev=>{
+  const b = ev.target.closest('button'); if(!b) return;
+  try{
+    if(b.id==='btn-rh'){ await checarRH(false); return abrirRH(); }
+    if(b.id==='nv-rh') return abrirIntegracaoRH(false);
+    if(b.id==='nv-rh-nova') return abrirIntegracaoRH(true);
+    // botões de copiar desta janela (o do PIN tem o próprio tratamento)
+    if(b.dataset.copiar && b.id !== 'nv-copiar' && document.getElementById(b.dataset.copiar)){
+      const i = document.getElementById(b.dataset.copiar); i.select();
+      try{ await navigator.clipboard.writeText(i.value); }catch(e){ document.execCommand('copy'); }
+      b.textContent = 'Copiado!'; return;
+    }
+    const id = b.dataset.rhadd || b.dataset.rhign || b.dataset.rhok || b.dataset.rhrem;
+    if(!id) return;
+    const p = rhPend.find(x=> x.id===id); if(!p) return;
+    b.disabled = true;
+    if(b.dataset.rhadd){
+      if(naEscala(p.nome)) return resolverRH(id, 'feito', p.nome + ' já estava na escala.');
+      const setor = document.querySelector(`[data-rhsetor="${id}"]`).value, turno = document.querySelector(`[data-rhturno="${id}"]`).value;
+      const nid = Math.max(0, ...state.employees.map(x=>x.id)) + 1;
+      state.employees.push({ id:nid, nome:normNome(p.nome), setor, turno, folgaFixa:false, feriasIni:'', feriasFim:'', domingo: grupoMenosUsado(setor, turno, nid), h12:null, intervalos:{}, rh: p.rh || '' });
+      aplicarRosterRH();
+      salvar(); render();
+      return resolverRH(id, 'feito', p.nome + ' entrou na escala (' + (setor==='caixas'?'Caixas':'Pista') + ', ' + turno + ').');
+    }
+    if(b.dataset.rhrem){
+      const e = naEscala(p.nome);
+      if(e){
+        state.employees = state.employees.filter(x=>x.id!==e.id);
+        Object.keys(state.overrides).forEach(k=>{ if(k.startsWith(e.id+'|')) delete state.overrides[k]; });
+        if(state.coberturaNoite && state.coberturaNoite[e.setor]===e.id) state.coberturaNoite[e.setor] = null;
+        if(state.doze && state.doze.manual) delete state.doze.manual[e.id];
+        salvar(); render();
+      }
+      return resolverRH(id, 'feito', p.nome + ' saiu da escala.');
+    }
+    return resolverRH(id, b.dataset.rhign ? 'ignorado' : 'feito');
+  }catch(e){ b.disabled = false; alert(e.message || 'Sem conexão com o servidor.'); }
+});
+setInterval(()=> checarRH(false), 5 * 60000);
+
 
 carregar();
 render();
