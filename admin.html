@@ -157,6 +157,13 @@ thead th b{display:block;font-size:14px;color:var(--ink);font-variant-numeric:ta
 th.dom,td.dom{background:var(--dom);}
 thead th.dom b,thead th.dom span{color:var(--dom-ink);}
 th.seg,td.seg{border-left:2px solid var(--rule-strong);}
+/* dia de hoje: faixa amarela descendo pela coluna */
+td.hoje{background:rgba(245,184,0,.16);box-shadow:inset 3px 0 0 var(--gold),inset -3px 0 0 var(--gold);}
+thead th.hoje{background:var(--gold);box-shadow:inset 0 -2px 0 var(--gold);}
+thead th.hoje span,thead th.hoje b{color:var(--on-gold) !important;}
+thead th.hoje span{font-weight:800;}
+tfoot td.hoje{box-shadow:inset 3px 0 0 var(--gold),inset -3px 0 0 var(--gold),inset 0 -3px 0 var(--gold);}
+@media print{ td.hoje,thead th.hoje{background:none !important;box-shadow:none !important;} thead th.hoje span,thead th.hoje b{color:inherit !important;} }
 .nome{position:sticky;left:0;z-index:2;background:var(--surface);min-width:230px;max-width:260px;text-align:left;padding:7px 10px;border-right:1px solid var(--rule);}
 thead .nome{z-index:4;background:var(--surface-2);}
 .emp-btn{background:none;border:none;padding:0;font-weight:700;font-size:12.5px;color:var(--ink);cursor:pointer;text-align:left;line-height:1.25;}
@@ -294,6 +301,15 @@ tfoot .lbl{display:flex;align-items:center;justify-content:space-between;gap:6px
 .tl .pausa{position:absolute;top:5px;height:14px;background:var(--cor-pausa,#D99A00);border-radius:2px;box-shadow:0 0 0 1px var(--surface);}
 .tl .eixo{display:flex;justify-content:space-between;color:var(--ink-soft);font-size:11px;padding-top:4px;}
 .tl .grp{grid-column:1 / -1;font-weight:700;color:var(--heading);font-size:13px;text-transform:uppercase;letter-spacing:.05em;padding:10px 0 4px;font-family:var(--disp);}
+/* quem está em intervalo agora: linha inteira em amarelo, com a etiqueta "em intervalo" */
+.tl .nm.int-agora,.tl .tr.int-agora{background-color:var(--amber-soft);}
+.tl .nm.int-agora{box-shadow:inset 4px 0 0 var(--gold);padding-left:8px;white-space:normal;}
+.tl .nm.int-agora .int-tag{display:block;width:fit-content;margin:2px 0 1px;}
+.tl .nm .int-tag{display:inline-block;margin-left:6px;background:var(--gold);color:var(--on-gold);font-size:10.5px;font-weight:700;border-radius:999px;padding:1px 7px;vertical-align:1px;}
+.tl .tr.int-agora .bar{opacity:.45;}
+.tl .tr.int-agora .pausa{height:20px;top:2px;box-shadow:0 0 0 2px var(--gold),0 0 10px rgba(245,184,0,.7);animation:pisca 1.6s ease-in-out infinite;}
+@keyframes pisca{50%{opacity:.55;}}
+@media (prefers-reduced-motion: reduce){ .tl .tr.int-agora .pausa{animation:none;} }
 .tl .agora{position:absolute;top:0;bottom:0;width:2px;background:#DC2626;}
 @media (max-width:640px){ .tl{grid-template-columns:110px 1fr;} .tl .nm small{display:none;} .tl .tr{min-width:520px;} .tl-wrap{overflow-x:auto;} }
 
@@ -1390,9 +1406,10 @@ function render(){
   const wrap = document.getElementById('tablewrap');
   if(doSetor.length===0){ wrap.innerHTML = `<div class="empty">Nenhum funcionário neste setor. Use "+ Novo funcionário".</div>`; return; }
 
-  const diaCls = t => (dow(t)===0 ? 'dom ' : '') + (dow(t)===1 ? 'seg' : '');
+  const isoHoje = hojeIsoDia();
+  const diaCls = t => (dow(t)===0 ? 'dom ' : '') + (dow(t)===1 ? 'seg ' : '') + (toIso(t)===isoHoje ? 'hoje' : '');
   let html = `<table><thead><tr><th class="nome">Funcionário</th>`;
-  dias.forEach(t=>{ html += `<th class="${diaCls(t)}"><span>${DIA_LETRA[dow(t)]}</span><b>${new Date(t).getUTCDate()}</b></th>`; });
+  dias.forEach(t=>{ html += `<th class="${diaCls(t)}"${toIso(t)===isoHoje ? ' title="Hoje"' : ''}><span>${toIso(t)===isoHoje ? 'HOJE' : DIA_LETRA[dow(t)]}</span><b>${new Date(t).getUTCDate()}</b></th>`; });
   html += `<th>Dom. de folga</th></tr></thead><tbody>`;
 
   let perAtual = null;
@@ -2815,9 +2832,10 @@ function linhaTempo(D){
     const lista = D.pessoas.filter(p=>p.setor===st).sort((a,b)=> a.ini - b.ini || a.nome.localeCompare(b.nome));
     if(D.setores.length > 1) h += `<div class="grp">${esc(SETORES[st])}</div>`;
     lista.forEach(p=>{
-      const dica = `${p.nome} · ${p.h}${p.ontem ? ' (começou ontem)' : ''}${p.i ? ' · intervalo ' + p.i : ' · sem intervalo'}`;
-      h += `<div class="nm" title="${esc(dica)}"><b>${esc(curto(p.nome))}</b><small>${esc(p.h)}</small></div>
-        <div class="tr" title="${esc(dica)}"><div class="bar ${p.ontem?'ontem':''}" style="left:${pct(p.ini)};width:${larg(p.ini,p.fim)}"></div>
+      const emInt = hojeMin !== null && p.pi !== null && p.pi <= hojeMin && hojeMin < p.pf;
+      const dica = `${p.nome} · ${p.h}${p.ontem ? ' (começou ontem)' : ''}${p.i ? ' · intervalo ' + p.i : ' · sem intervalo'}${emInt ? ' · EM INTERVALO AGORA' : ''}`;
+      h += `<div class="nm${emInt ? ' int-agora' : ''}" title="${esc(dica)}"><b>${esc(curto(p.nome))}</b>${emInt ? `<span class="int-tag">☕ em intervalo até ${esc(hhmm(p.pf))}</span>` : `<small>${esc(p.h)}</small>`}</div>
+        <div class="tr${emInt ? ' int-agora' : ''}" title="${esc(dica)}"><div class="bar ${p.ontem?'ontem':''}" style="left:${pct(p.ini)};width:${larg(p.ini,p.fim)}"></div>
         ${p.pi !== null && p.pf > 0 && p.pi < 1440 ? `<div class="pausa" style="left:${pct(p.pi)};width:${larg(p.pi,p.pf)}"></div>` : ''}
         ${hojeMin !== null ? `<div class="agora" style="left:${pct(hojeMin)}"></div>` : ''}</div>`;
     });
@@ -2862,7 +2880,7 @@ function htmlDash(D){
   const al = `<div class="dash-card"><h4>Pontos de atenção</h4><div class="sub">Horários em que um setor fica sem ninguém atendendo.</div>
       <ul class="dash-alertas">${alertas.length ? alertas.map(a=>`<li>${a}</li>`).join('') : '<li class="ok">✓ Nenhum horário descoberto neste dia.</li>'}</ul></div>`;
   const tl = `<div class="dash-card"><h4>Linha do tempo do dia</h4>
-      <div class="sub">Barra azul = no posto · amarela = intervalo · azul claro = plantão que começou na noite anterior${D.iso === hojeIsoDia() ? ' · linha vermelha = agora' : ''}.</div>${linhaTempo(D)}</div>`;
+      <div class="sub">Barra azul = no posto · amarela = intervalo · azul claro = plantão que começou na noite anterior${D.iso === hojeIsoDia() ? ' · linha vermelha = agora · <b style="background:var(--gold);color:var(--on-gold);border-radius:999px;padding:0 6px;">☕</b> linha amarela = em intervalo agora' : ''}.</div>${linhaTempo(D)}</div>`;
   return kpis + tl + graficos + al;
 }
 function abrirDash(iso){
