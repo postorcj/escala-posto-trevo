@@ -2886,6 +2886,14 @@ function abrirDash(iso){
   d.querySelector('#dash-setor').value = setor;
   d.querySelector('.rel-tela-corpo').scrollTop = corpoScroll;
 }
+// Dashboard de hoje: a cada minuto a linha vermelha (agora) anda e o card "Agora" é atualizado, sem recarregar a página
+setInterval(()=>{
+  const d = document.getElementById('dash-tela');
+  if(!d || !dashUlt || dashUlt.iso !== hojeIsoDia()) return;
+  const foco = document.activeElement;
+  if(foco && d.contains(foco) && /INPUT|SELECT/.test(foco.tagName)) return; // não atrapalha quem está escolhendo data ou setor
+  abrirDash(dashUlt.iso);
+}, 60000);
 function fecharDash(){ const d = document.getElementById('dash-tela'); if(d) d.remove(); const t = document.getElementById('dash-tip'); if(t) t.remove(); }
 function dicaDash(ev){
   const r = ev.target.closest && ev.target.closest('rect.hit');
