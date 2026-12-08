@@ -194,8 +194,13 @@ td.c{text-align:center;padding:3px 2px;}
 .cel.ov::after{content:"";position:absolute;top:2px;right:2px;width:5px;height:5px;border-radius:50%;background:var(--primary);}
 td.domf{text-align:center;font-weight:700;font-variant-numeric:tabular-nums;min-width:58px;font-family:var(--disp);font-size:15px;}
 td.domf.zero{color:var(--low);}
-tr.grp td{background:var(--surface-2);font-size:11px;font-weight:700;color:var(--heading);letter-spacing:.06em;text-transform:uppercase;padding:6px 10px;}
-tr.grp td.nome{background:var(--surface-2);box-shadow:inset 4px 0 0 var(--gold);}
+/* faixa que separa os grupos (Dia · turma A, Noite · turma B...): cada um com a sua cor */
+tr.grp td{--gc:#0B2E1D;background:var(--gc);color:#fff;font-family:var(--disp);font-size:15px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:9px 12px;border-top:6px solid var(--bg);border-bottom:none;}
+tr.grp td.nome{background:var(--gc);box-shadow:inset 6px 0 0 var(--gold);}
+tr.grp-diaA td{--gc:#0E6B3A;}   tr.grp-diaB td{--gc:#B4500F;}
+tr.grp-noiteA td{--gc:#0B2E1D;} tr.grp-noiteB td{--gc:#6B2D07;}
+tr.grp-manha td{--gc:#0E6B3A;}  tr.grp-tarde td{--gc:#B4500F;}  tr.grp-noite td{--gc:#0B2E1D;}
+tr.grp-noiteA td.nome::after,tr.grp-noiteB td.nome::after,tr.grp-noite td.nome::after{content:' ☾';color:var(--gold);}
 tfoot td{background:var(--surface-2);}
 tfoot td.nome{background:var(--surface-2);font-size:12px;font-weight:600;}
 tfoot td.c{font-weight:700;font-variant-numeric:tabular-nums;font-size:12.5px;padding:6px 2px;}
@@ -1396,7 +1401,7 @@ function render(){
     if(grp.chave !== perAtual){
       perAtual = grp.chave;
       const n = doSetor.filter(x=>grupoTabela(x, d12).chave===grp.chave).length;
-      html += `<tr class="grp"><td class="nome">${grp.nome} · ${n}</td><td colspan="${dias.length+1}"></td></tr>`;
+      html += `<tr class="grp grp-${grp.chave}"><td class="nome">${grp.nome} · ${n}</td><td colspan="${dias.length+1}"></td></tr>`;
     }
     const c = conf[e.id];
     const tag = d12 ? `<span class="tag tag-${d12[e.id].turno==='dia'?'a':'noite'}">12x36 · ${d12[e.id].turno==='dia'?'dia':'noite'}</span><button type="button" class="tag tag-turma tag-turma-${d12[e.id].turma}" data-turma="${e.id}" title="Trocar para a turma ${d12[e.id].turma==='A'?'B':'A'} (dias ${diasDaTurma(d12[e.id].turma==='A'?'B':'A', ui.mes)}). Pede confirmação antes.">${esc(nomeTurma(d12[e.id].turma, ui.mes))} ⇄</button>` : (titularSabado(e) ? `<span class="tag tag-fixa">Folga qua e dom</span>`
@@ -1728,7 +1733,7 @@ function exportarPdf(meses, setores){
         if(grp.chave !== per){
           per = grp.chave;
           body.push([{ content: grp.nome.toUpperCase() + ' · ' + lista.filter(x=>grupoTabela(x, d12p).chave===grp.chave).length, colSpan: dias.length + 3 }]);
-          meta.push({ tipo:'grupo' });
+          meta.push({ tipo:'grupo', chave: grp.chave });
         }
         const rvp = setor==='caixas' ? revez() : null;
         const extra = d12p ? ' · ' + (d12p[e.id].turno==='dia' ? 'dia' : 'noite') + ' · ' + nomeTurma(d12p[e.id].turma, mes)
@@ -1770,10 +1775,11 @@ function exportarPdf(meses, setores){
           const m = meta[d.row.index];
           if(!m) return;
           if(m.tipo === 'grupo'){
-            d.cell.styles.fillColor = [214,232,219];
+            const CG = { diaA:[14,107,58], diaB:[180,80,15], noiteA:[11,46,29], noiteB:[107,45,7], manha:[14,107,58], tarde:[180,80,15], noite:[11,46,29] };
+            d.cell.styles.fillColor = CG[m.chave] || [11,46,29];
             d.cell.styles.fontStyle = 'bold';
-            d.cell.styles.fontSize = 7.4;
-            d.cell.styles.textColor = [11,46,29];
+            d.cell.styles.fontSize = 8;
+            d.cell.styles.textColor = [255,255,255];
             d.cell.styles.halign = 'left';
             return;
           }
