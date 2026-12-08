@@ -1817,6 +1817,41 @@ function exportarPdf(meses, setores){
   doc.save(nome);
 }
 
+// Antes de trocar um dia à mão: confere o que a troca quebra e pede confirmação
+function avisoAjuste(e, g, k, t, novo){
+  const msgs = [], antes = state.overrides[k], avisosAntes = conferir(e, g).avisos;
+  const aplica = v => { if(v === undefined || v === g.base[k]) delete state.overrides[k]; else state.overrides[k] = v; };
+  aplica(novo);
+  try{
+    const dentro = tt => tt >= g.inicio && tt <= g.lastSun;
+    // sequência de dias iguais (trabalhando ou de folga) em volta do dia trocado
+    const seq = teste => { let a = t, b = t; while(dentro(a - DAY) && teste(valor(g, e.id, a - DAY))) a -= DAY; while(dentro(b + DAY) && teste(valor(g, e.id, b + DAY))) b += DAY; return { n: Math.round((b - a) / DAY) + 1, a, b }; };
+    const dia = ddmm(t), nome = e.nome;
+    if(trabalha(novo)){
+      const s = seq(trabalha);
+      if(modelo12() && s.n >= 2)
+        msgs.push(`${nome} vai trabalhar ${s.n} dias seguidos (de ${ddmm(s.a)} a ${ddmm(s.b)}). Isso sai da regra do 12x36: depois de cada plantão de 12 horas ele precisa de 36 horas de descanso. Pode gerar hora extra.`);
+      else if(!modelo12())
+        msgs.push(`${nome} passa a trabalhar em ${dia}, que era folga.`);
+    } else {
+      const s = seq(x=> x==='F');
+      if(modelo12() && s.n >= 3) msgs.push(`${nome} vai ficar ${s.n} dias seguidos de folga (de ${ddmm(s.a)} a ${ddmm(s.b)}) e faz um plantão a menos no mês.`);
+      else msgs.push(`${nome} passa a folgar em ${dia}, que era dia de trabalho.`);
+      // a equipe do setor fica abaixo do mínimo nesse dia?
+      const doSetor = state.employees.filter(x=> x.setor===e.setor);
+      periodosCobertura(doSetor).forEach(p=>{
+        const n = contarNoPeriodo(doSetor, g, p, t), min = minimo(e.setor, p);
+        if(n < min) msgs.push(`${NOME_PERIODO[p]} de ${dia} fica com ${n} pessoa${n===1?'':'s'} em ${SETORES[e.setor]}, abaixo do mínimo de ${min}.`);
+      });
+    }
+    conferir(e, g).avisos.filter(a=> !avisosAntes.includes(a)).forEach(a=> msgs.push(a));
+  } finally { aplica(antes); }
+  // só pergunta quando a troca quebra alguma regra (no 12x36) ou deixa a equipe abaixo do mínimo
+  const grave = msgs.length > 1 || (modelo12() && msgs.length && !/passa a (trabalhar|folgar) em/.test(msgs[0]));
+  if(!grave) return '';
+  return '⚠ ATENÇÃO: este ajuste sai da regra\n\n• ' + msgs.join('\n• ') + '\n\nQuer fazer o ajuste mesmo assim?';
+}
+
 // ---------- eventos ----------
 document.addEventListener('click', ev=>{
   const el = ev.target.closest('button, .modal-bg');
@@ -1849,7 +1884,12 @@ document.addEventListener('click', ev=>{
     const atual = valor(g, id, t);
     if(AUS(atual)) return;
     // folga <-> trabalho; se o dia original era de noite (N), voltar pro trabalho volta pra noite
-    const novo = atual==='F' ? (['N','D','C'].includes(g.base[k]) ? g.base[k] : 'T') : 'F';
+    let novo = atual==='F' ? (['N','D','C'].includes(g.base[k]) ? g.base[k] : 'T') : 'F';
+    // no 12x36 o dia extra é um plantão do turno dele (dia ou noite), pra contar na cobertura
+    if(novo==='T' && modelo12()){ const i = distribuicao12()[id]; novo = i && i.turno==='noite' ? 'N' : 'D'; }
+    const e = state.employees.find(x=> x.id===Number(id));
+    const aviso = e ? avisoAjuste(e, g, k, t, novo) : '';
+    if(aviso && !confirm(aviso)) return;
     if(novo === g.base[k]) delete state.overrides[k]; else state.overrides[k] = novo;
     salvar(); render();
     const mesmo = document.querySelector(`[data-cel="${k}"]`);
