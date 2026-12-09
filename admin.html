@@ -810,6 +810,7 @@ function intervalosAuto(d12){
 }
 // intervalo de um funcionário no modelo aberto: o escolhido à mão ou o automático
 function intervaloDe(e, d12, autoMap){
+  if(e.semIntervalo) return { indenizado:true, semIntervalo:true, texto:'Sem intervalo (indenizado)' };
   if(modelo12() && semIntervalo12(e.setor, (d12 || distribuicao12())[e.id] ? (d12 || distribuicao12())[e.id].turno : 'dia')) return { indenizado:true, semIntervalo:true, texto: modelo40() ? 'Intervalo indenizado' : 'Sem intervalo' };
   if(modelo12() && !modelo40() && cfg12().intervaloIndenizado) return { indenizado:true, texto:'Intervalo indenizado' };
   const manual = e.intervalos && e.intervalos[chaveModelo()];
@@ -1499,6 +1500,7 @@ function abrirModal(id){
           <div class="field"><label for="m-int-ini">Intervalo: início</label><input type="time" id="m-int-ini" value="${intManual ? esc(intManual.ini) : ''}"></div>
           <div class="field"><label for="m-int-fim">Intervalo: fim</label><input type="time" id="m-int-fim" value="${intManual ? esc(intManual.fim) : ''}"></div>
         </div>
+        <label class="check" id="m-semint-box"><input type="checkbox" id="m-semint" ${e && e.semIntervalo ? 'checked' : ''}> Sem intervalo (indenizado): trabalha as horas corridas</label>
         <div class="hint" style="font-size:11.5px;color:var(--ink-soft);margin-top:-6px;line-height:1.45;">
           ${modelo12() && cfg12().intervaloIndenizado ? 'No 12x36 o intervalo está marcado como indenizado (painel do 12x36).'
             : `Em branco, o app escolhe sozinho${intAuto ? ` (hoje: <b>${esc(intAuto.ini)} às ${esc(intAuto.fim)}</b>)` : ''}. Ao escolher o início, o fim é preenchido com a duração padrão.`}
@@ -1542,7 +1544,15 @@ function abrirModal(id){
     </div>
   </div>`;
   document.getElementById('m-setor').value = e ? e.setor : ui.setor;
+  marcarSemIntervalo();
   document.getElementById('m-nome').focus();
+}
+// "Sem intervalo" marcado: os campos do intervalo ficam bloqueados (não há o que preencher)
+function marcarSemIntervalo(){
+  const c = document.getElementById('m-semint'); if(!c) return;
+  const caixa = document.getElementById('m-setor').value === 'caixas' && modelo12();
+  document.getElementById('m-semint-box').hidden = caixa; // caixa no 12x36 já trabalha sem intervalo
+  ['m-int-ini','m-int-fim'].forEach(id=>{ const i = document.getElementById(id); i.disabled = c.checked && !caixa; if(i.disabled) i.value = ''; });
 }
 function fecharModal(){ ui.editId = null; document.getElementById('modal-root').innerHTML = ''; }
 
@@ -1573,7 +1583,8 @@ function salvarModal(ev){
   } else {
     turno = digitado;
   }
-  const iIni = document.getElementById('m-int-ini').value.slice(0,5), iFim = document.getElementById('m-int-fim').value.slice(0,5);
+  const semIntervalo = !!(document.getElementById('m-semint') && document.getElementById('m-semint').checked);
+  const iIni = semIntervalo ? '' : document.getElementById('m-int-ini').value.slice(0,5), iFim = semIntervalo ? '' : document.getElementById('m-int-fim').value.slice(0,5);
   if(!!iIni !== !!iFim){ alert('Informe o início e o fim do intervalo, ou deixe os dois em branco para o automático.'); return; }
   const intervalos = { ...((e0 && e0.intervalos) || {}) };
   if(iIni) intervalos[chaveModelo()] = { ini:iIni, fim:iFim }; else delete intervalos[chaveModelo()];
@@ -1585,7 +1596,7 @@ function salvarModal(ev){
   if(feriasIni && feriasFim < feriasIni){ alert('A data de fim das férias está antes do início.'); return; }
   const id = ui.editId || (Math.max(0, ...state.employees.map(x=>x.id)) + 1);
   const domingo = document.getElementById('m-domingo').value || grupoMenosUsado(setor, turno, id);
-  const dados = { id, nome, setor, turno, folgaFixa, feriasIni, feriasFim, domingo, h12, intervalos };
+  const dados = { id, nome, setor, turno, folgaFixa, feriasIni, feriasFim, domingo, h12, intervalos, semIntervalo };
   const selRH = document.getElementById('m-rh');
   const rhAntes = e0 ? (e0.rh || '') : '';
   if(selRH){ dados.rh = selRH.value; if(dados.rh !== rhAntes) ui.rhReaplicar = true; }
@@ -2119,6 +2130,8 @@ document.addEventListener('change', ev=>{
     return;
   }
   if(el.id==='f-modo'){ state.modoPista = el.value; salvar(); render(); return; }
+  if(el.id==='m-semint' || el.id==='m-setor') marcarSemIntervalo();
+  if(el.id==='m-semint') return;
   if(el.id==='m-ent' || el.id==='m-setor' || el.id==='m-12turno') { completarSaida12(); return; }
   if(el.id==='m-int-ini' && el.value){
     // fim = início + duração do intervalo para a jornada digitada
