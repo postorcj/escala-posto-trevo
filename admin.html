@@ -811,7 +811,7 @@ function intervalosAuto(d12){
 // intervalo de um funcionário no modelo aberto: o escolhido à mão ou o automático
 function intervaloDe(e, d12, autoMap){
   if(e.semIntervalo) return { indenizado:true, semIntervalo:true, texto:'Sem intervalo (indenizado)' };
-  if(modelo12() && semIntervalo12(e.setor, (d12 || distribuicao12())[e.id] ? (d12 || distribuicao12())[e.id].turno : 'dia')) return { indenizado:true, semIntervalo:true, texto: modelo40() ? 'Intervalo indenizado' : 'Sem intervalo' };
+  if(modelo12() && semIntervalo12(e.setor, (d12 || distribuicao12())[e.id] ? (d12 || distribuicao12())[e.id].turno : 'dia')) return { indenizado:true, semIntervalo:true, texto: 'Sem intervalo (indenizado)' };
   if(modelo12() && !modelo40() && cfg12().intervaloIndenizado) return { indenizado:true, texto:'Intervalo indenizado' };
   const manual = e.intervalos && e.intervalos[chaveModelo()];
   if(manual && manual.ini && manual.fim) return { ...manual, auto:false, texto: manual.ini + '-' + manual.fim };
@@ -1936,7 +1936,7 @@ function exportarPdf(meses, setores){
           : ' · dom. ' + e.domingo;
         const hr = partesTurno(horarioDe(e, d12p));
         const itp = intervaloDe(e, d12p, autoPdf);
-        const intTxt = itp ? (itp.indenizado ? (itp.semIntervalo ? '\nSem intervalo' : '\nInt. indenizado') : '\nInt. ' + itp.ini + '-' + itp.fim) : '';
+        const intTxt = itp ? (itp.indenizado ? (itp.semIntervalo ? '\nSem intervalo\n(indenizado)' : '\nInt. indenizado') : '\nInt. ' + itp.ini + '-' + itp.fim) : '';
         body.push([e.nome + '\n' + extra.replace(/^ · /, ''), hr[0] + ' às ' + hr[1] + intTxt, ...dias.map(t=>{ const s = valor(g, e.id, t); return { content: letraDia(s), codigo: AUS(s) ? letraDia(s) : s }; }), String(conferir(e, g).domF)]);
         meta.push({ tipo:'func', n: meta.filter(x=>x.tipo==='func').length });
       });
