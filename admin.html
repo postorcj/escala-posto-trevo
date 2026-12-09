@@ -917,17 +917,8 @@ function aplicarPadroes(){
   // o posto passou a usar a 12x36: abre nela e esconde a 5x2 (dá pra mostrar de novo no painel do 12x36)
   if(state.ocultar5x2 === undefined){ state.ocultar5x2 = true; state.modelo = '12x36'; }
   if(state.ocultar5x2 && !modelo12()) state.modelo = '12x36';
-  // a pista no 12x36 de 42h passou de 13h para 12h no posto (intervalo dentro das 12h):
-  // ajusta uma vez os horários próprios que estavam com a saída calculada pela regra antiga
-  if(!state.mig42h12){
-    state.employees.forEach(e=>{
-      if(e.setor === 'pista' && e.h12 && e.h12.ini && e.h12.fim){
-        const dur = mod(minutos(e.h12.fim) - minutos(e.h12.ini), 1440);
-        if(dur > 720 && dur <= 840) e.h12.fim = hhmm(minutos(e.h12.ini) + 720);
-      }
-    });
-    state.mig42h12 = true;
-  }
+  // Horários salvos à mão NUNCA são alterados sozinhos pelo app (o ajuste automático antigo de 13h → 12h foi retirado)
+  state.mig42h12 = true;
 }
 function coberturaPadrao(){
   const out = { pista:null, caixas:null };
@@ -1563,7 +1554,8 @@ function salvarModal(ev){
     if(digitado === padrao.dia){ h12 = null; turno12auto = 'dia'; }
     else if(digitado === padrao.noite){ h12 = null; turno12auto = 'noite'; }
     else {
-      h12 = { ini:ent, fim: modelo40() ? hhmm(minutos(ent) + span42(setor)) : sai };
+      const mesmaEntrada = e0 && e0.h12 && e0.h12.ini === ent;
+      h12 = { ini:ent, fim: modelo40() ? (mesmaEntrada ? e0.h12.fim : hhmm(minutos(ent) + span42(setor))) : sai };
       const h = horaEntrada(ent);
       turno12auto = (h >= 15 || h < 4) ? 'noite' : 'dia'; // entrada à tarde/noite = plantão da noite
     }
@@ -2128,6 +2120,8 @@ function abrirNuvem(msg, tipo){
       <button class="btn btn-light" id="nv-recarregar">Recarregar da nuvem</button>
       <button class="btn btn-light" id="nv-senha-admin">Trocar minha senha</button>
       <button class="btn btn-light" id="nv-rh">Integração com o Painel RH</button>
+      <button class="btn btn-light" id="nv-backup">⬇ Baixar cópia de segurança</button>
+      <button class="btn btn-light" id="nv-restaurar">⬆ Restaurar uma cópia</button>
     </div>
     <div class="modal-actions"><button class="btn btn-danger" id="nv-sair">Sair do painel</button><button class="btn btn-light" id="m-cancelar">Fechar</button></div>`);
 }
@@ -2144,6 +2138,34 @@ async function entrarNuvem(ev){
     const como = await baixarNuvem();
     abrirNuvem(como==='carregou' ? 'Conectado. Carreguei a escala salva na nuvem.' : 'Conectado. A escala deste aparelho foi salva na nuvem.', 'ok');
   }catch(e){ aviso.className = 'nv-msg erro'; aviso.textContent = e.message || 'Não consegui conectar.'; }
+}
+
+// ---------- cópia de segurança ----------
+// Arquivo com TUDO da escala (funcionários, horários, intervalos, turmas, ajustes à mão e regras).
+// Guarde antes de mexer em muita coisa; se algo der errado, é só restaurar.
+function baixarBackup(){
+  const agora = new Date(), dt = agora.getFullYear() + '-' + String(agora.getMonth()+1).padStart(2,'0') + '-' + String(agora.getDate()).padStart(2,'0')
+    + '_' + String(agora.getHours()).padStart(2,'0') + 'h' + String(agora.getMinutes()).padStart(2,'0');
+  const pacote = { app:'escala-posto-trevo', versao:1, salvoEm: agora.toISOString(), estado: state };
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(pacote, null, 1)], { type:'application/json' }));
+  a.download = 'escala-backup-' + dt + '.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=> URL.revokeObjectURL(a.href), 5000);
+  abrirNuvem('Cópia de segurança baixada (' + state.employees.length + ' funcionários). Guarde o arquivo em lugar seguro.', 'ok');
+}
+function escolherBackup(){
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+  inp.onchange = async ()=>{
+    const f = inp.files && inp.files[0]; if(!f) return;
+    let s;
+    try{ const j = JSON.parse(await f.text()); s = j && j.estado ? j.estado : j; }catch(e){ return abrirNuvem('Este arquivo não é uma cópia de segurança da escala.', 'erro'); }
+    if(!s || !Array.isArray(s.employees) || !s.employees.length) return abrirNuvem('Este arquivo não é uma cópia de segurança da escala.', 'erro');
+    if(!confirm('Restaurar a cópia "' + f.name + '"?\n\n' + s.employees.length + ' funcionários.\nTudo o que está na escala agora será trocado pelo que está na cópia (inclusive na nuvem).\n\nDica: baixe antes uma cópia da escala atual.')) return;
+    state = s; aplicarPadroes(); salvar(); render();
+    abrirNuvem('Cópia restaurada. Confira a escala e publique de novo para a equipe ver.', 'ok');
+  };
+  inp.click();
 }
 
 // ---------- publicar ----------
@@ -2355,6 +2377,8 @@ document.addEventListener('click', async ev=>{
     if(el.id==='nv-senha-admin') return abrirTrocaSenha();
     if(el.id==='nv-recarregar'){ await baixarNuvem(); return abrirNuvem('Escala recarregada da nuvem.', 'ok'); }
     if(el.id==='nv-sair'){ return sairPainel(); }
+    if(el.id==='nv-backup') return baixarBackup();
+    if(el.id==='nv-restaurar') return escolherBackup();
     if(el.dataset.pin) return gerarPinPara(Number(el.dataset.pin));
     if(el.dataset.ativar) return ativarAcesso(Number(el.dataset.ativar), el.dataset.valor==='1');
     if(el.dataset.despublicar){
