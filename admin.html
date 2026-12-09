@@ -249,6 +249,13 @@ tfoot .lbl{display:flex;align-items:center;justify-content:space-between;gap:6px
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
 .check{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;}
 .check input{width:16px;height:16px;accent-color:var(--primary);}
+.vagas-n{background:var(--gold);color:var(--on-gold);border-radius:999px;padding:0 7px;margin-left:3px;font-size:12px;}
+.vagas-n:empty{display:none;}
+.vaga{border:1px solid var(--rule);border-left:5px solid var(--gold);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;background:var(--surface-2);}
+.vaga .v-top{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center;}
+.vaga .v-h{font-family:var(--disp);font-size:18px;font-weight:700;color:var(--heading);}
+.vaga .v-det{font-size:12.5px;color:var(--ink-soft);}
+.vaga .nv-acoes .btn{padding:6px 10px;font-size:12.5px;}
 .rh-item{border:1px solid var(--rule);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:6px;background:var(--surface-2);}
 .rh-acoes{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
 #btn-rh b{background:var(--brand);color:#fff;border-radius:999px;padding:1px 8px;margin-left:4px;font-size:12px}
@@ -419,6 +426,7 @@ body:not(.travado) .trava{display:none;}
       <button class="btn btn-nuvem" id="btn-nuvem" title="Salvar na nuvem, publicar e gerenciar acessos"><span class="nv-dot" id="nv-dot"></span><span id="nv-txt">Nuvem: desconectado</span></button>
       <button class="btn btn-amber" id="btn-rh" hidden title="Funcionários aprovados ou desligados no Painel do RH">Novos do RH <b id="rh-n">0</b></button>
       <button class="btn btn-dark" id="btn-novo">+ Novo funcionário</button>
+      <button class="btn btn-dark" id="btn-vagas" title="Horários prontos esperando um funcionário novo">Vagas <b id="vagas-n" class="vagas-n"></b></button>
       <button class="btn btn-amber" id="btn-instalar" hidden title="Instala o painel como um aplicativo no computador">⬇ Instalar no computador</button>
       <button class="btn btn-dark" id="btn-dash">Dashboard</button>
       <button class="btn btn-dark" id="btn-rel">Relatórios</button>
@@ -1368,7 +1376,9 @@ function render(){
     <span class="pill"><b>${doSetor.length}</b> funcionários</span>
     <span class="pill ${comAviso.length?'bad':'ok'}"><b>${comAviso.length}</b> com regra descumprida</span>
     <span class="pill ${diasBaixos.size?'bad':'ok'}"><b>${diasBaixos.size}</b> turno-dia abaixo do mínimo</span>
-    <span class="pill"><b>${totalFer}</b> com férias no mês</span>`;
+    <span class="pill"><b>${totalFer}</b> com férias no mês</span>
+    ${(state.vagas||[]).length ? `<button type="button" class="pill" id="pill-vagas" style="cursor:pointer;border-color:var(--gold);background:var(--amber-soft);"><b>${state.vagas.length}</b> vaga${state.vagas.length>1?'s':''} em aberto</button>` : ''}`;
+  const vn = document.getElementById('vagas-n'); if(vn) vn.textContent = (state.vagas||[]).length || '';
 
   // avisos
   const al = document.getElementById('alerts');
@@ -1599,12 +1609,173 @@ function salvarModal(ev){
 function excluir(){
   const e = state.employees.find(x=>x.id===ui.editId);
   if(!e || !confirm(`Remover ${e.nome} da escala?`)) return;
+  if(confirm(`Guardar o horário de ${e.nome} como VAGA EM ABERTO?\n\n${horarioDe(e)}${modelo12() ? ' · ' + (distribuicao12()[e.id].turno==='dia'?'dia':'noite') + ' · turma ' + distribuicao12()[e.id].turma : ''}\n\nAssim, quando entrar alguém, é só preencher a vaga e ele já entra com esse horário e intervalo.`)){
+    state.vagas = state.vagas || []; state.vagas.push(vagaDe(e));
+  }
   state.employees = state.employees.filter(x=>x.id!==e.id);
   Object.keys(state.overrides).forEach(k=>{ if(k.startsWith(e.id+'|')) delete state.overrides[k]; });
   if(state.coberturaNoite && state.coberturaNoite[e.setor]===e.id) state.coberturaNoite[e.setor] = null;
   if(state.doze && state.doze.manual) delete state.doze.manual[e.id];
   salvar(); fecharModal(); render();
 }
+
+// ---------- VAGAS: horários prontos esperando um funcionário novo ----------
+// Cada vaga guarda setor, entrada, saída, intervalo, plantão (dia/noite) e turma. Ao preencher,
+// o funcionário entra na escala principal com tudo isso, sem mexer em ninguém que já está lá.
+const uidVaga = () => 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+const turnoVaga = v => v.turno || turnoPelaEntrada(v.ini);
+function rotuloVaga(v){
+  return (v.setor==='caixas' ? 'Caixa' : 'Pista') + ' · ' + (turnoVaga(v)==='noite' ? 'noite' : 'dia') + (v.turma ? ' · turma ' + v.turma : '')
+    + ' · ' + v.ini + ' às ' + v.fim + (v.obs ? ' (' + v.obs + ')' : '');
+}
+function ordenarVagas(l){
+  return l.slice().sort((a,b)=> a.setor.localeCompare(b.setor) || turnoVaga(a).localeCompare(turnoVaga(b)) || String(a.turma||'').localeCompare(String(b.turma||'')) || mod(minutos(a.ini)-240,1440) - mod(minutos(b.ini)-240,1440));
+}
+// vaga com o horário de alguém que está (ou estava) na escala
+function vagaDe(e){
+  const d12 = modelo12() ? distribuicao12() : null, [ini, fim] = partesTurno(horarioDe(e, d12)), it = intervaloDe(e, d12);
+  return { id: uidVaga(), setor: e.setor, ini, fim,
+    intIni: it && !it.indenizado ? it.ini : '', intFim: it && !it.indenizado ? it.fim : '',
+    turno: d12 ? d12[e.id].turno : '', turma: d12 ? d12[e.id].turma : '', obs: 'era de ' + e.nome.split(' ').slice(0,2).join(' '), criadaEm: new Date().toISOString() };
+}
+// coloca o funcionário novo na escala com os dados da vaga
+function criarDaVaga(v, nome, rh){
+  // congela a divisão atual das turmas do setor: ninguém que já está na escala muda de turma por causa do novo
+  if(modelo12()) congelar12(v.setor);
+  const id = Math.max(0, ...state.employees.map(x=>x.id)) + 1;
+  const turno = v.ini + ' às ' + v.fim;
+  const intervalos = {};
+  if(v.setor === 'pista' && v.intIni && v.intFim){ intervalos['12x36'] = { ini:v.intIni, fim:v.intFim }; intervalos['12x36-40'] = { ini:v.intIni, fim:v.intFim }; }
+  const e = { id, nome: String(nome).trim().replace(/\s+/g, ' ').toUpperCase(), setor: v.setor, turno, folgaFixa:false, feriasIni:'', feriasFim:'', domingo: grupoMenosUsado(v.setor, turno, id), h12:{ ini:v.ini, fim:v.fim }, intervalos, rh: rh || '' };
+  state.employees.push(e);
+  const manual = cfg12().manual = cfg12().manual || {};
+  const t12 = turnoVaga(v);
+  let turma = v.turma;
+  if(!turma){ // a turma com menos gente nesse setor e plantão
+    const d12 = distribuicao12(), n = tt => state.employees.filter(x=> x.id!==id && x.setor===v.setor && d12[x.id] && d12[x.id].turno===t12 && d12[x.id].turma===tt).length;
+    turma = n('A') <= n('B') ? 'A' : 'B';
+  }
+  manual[id] = { turno: t12, turma };
+  state.vagas = (state.vagas || []).filter(x=> x.id !== v.id);
+  return e;
+}
+function abrirVagas(msg, tipo){
+  const l = ordenarVagas(state.vagas || []);
+  const item = v => `<div class="vaga">
+      <div class="v-top"><span class="v-h">${esc(v.ini)} às ${esc(v.fim)}</span>
+        <span class="chip ${turnoVaga(v)==='noite'?'chip-bloq':'chip-ok'}">${v.setor==='caixas'?'Caixa':'Pista'} · ${turnoVaga(v)==='noite'?'noite':'dia'}${v.turma ? ' · turma ' + esc(v.turma) + ' (dias ' + diasDaTurma(v.turma, ui.mes) + ')' : ' · turma automática'}</span></div>
+      <div class="v-det">${v.setor==='caixas' ? 'Sem intervalo (12h corridas)' : v.intIni ? 'Intervalo <b>' + esc(v.intIni) + ' às ' + esc(v.intFim) + '</b>' : 'Intervalo automático'}${v.obs ? ' · ' + esc(v.obs) : ''}</div>
+      <div class="nv-acoes"><button class="btn btn-amber" data-vpreencher="${esc(v.id)}">Preencher com funcionário novo</button><button class="btn btn-light" data-veditar="${esc(v.id)}">Editar</button><button class="btn btn-danger" data-vexcluir="${esc(v.id)}">Excluir</button></div>
+    </div>`;
+  modalNuvem(`
+    ${msg ? `<div class="nv-msg ${tipo||''}">${esc(msg)}</div>` : ''}
+    <div class="nv-msg">Deixe aqui os horários prontos (entrada, saída, intervalo e turma). Quando entrar alguém, toque em <b>Preencher</b>: ele vai para a escala principal já com tudo certo, sem mexer em quem já está nela.</div>
+    <div class="nv-lista">${l.length ? l.map(item).join('') : '<div class="nv-msg">Nenhuma vaga em aberto.</div>'}</div>
+    <div class="modal-actions"><button class="btn btn-light" id="m-cancelar">Fechar</button><button class="btn btn-amber" id="v-nova">+ Nova vaga</button></div>`, 'Vagas em aberto');
+}
+function formVaga(id){
+  const v = id ? (state.vagas||[]).find(x=> x.id===id) : null;
+  const h = horario12(ui.setor);
+  const d = v || { setor: ui.setor, ini: partesTurno(h.dia)[0], fim: partesTurno(h.dia)[1], intIni:'', intFim:'', turno:'', turma:'', obs:'' };
+  const copia = ordenar(state.employees.slice()).map(e=> `<option value="${e.id}">${esc(e.nome)} (${esc(horarioDe(e))})</option>`).join('');
+  modalNuvem(`
+    <form id="v-form" style="display:flex;flex-direction:column;gap:12px;padding:0;">
+      <div class="field"><label for="v-copia">Copiar o horário de um funcionário (opcional)</label><select id="v-copia"><option value="">Escolha…</option>${copia}</select></div>
+      <div class="row2">
+        <div class="field"><label for="v-setor">Setor</label><select id="v-setor"><option value="pista"${d.setor==='pista'?' selected':''}>Pista</option><option value="caixas"${d.setor==='caixas'?' selected':''}>Caixas</option></select></div>
+        <div class="field"><label for="v-turno">Plantão</label><select id="v-turno"><option value="">Pela entrada (automático)</option><option value="dia"${d.turno==='dia'?' selected':''}>Dia</option><option value="noite"${d.turno==='noite'?' selected':''}>Noite</option></select></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label for="v-ini">Entrada</label><input type="time" id="v-ini" required value="${esc(d.ini)}"></div>
+        <div class="field"><label for="v-fim">Saída</label><input type="time" id="v-fim" required value="${esc(d.fim)}"></div>
+      </div>
+      <div class="row2" id="v-int">
+        <div class="field"><label for="v-iini">Intervalo: início</label><input type="time" id="v-iini" value="${esc(d.intIni||'')}"></div>
+        <div class="field"><label for="v-ifim">Intervalo: fim</label><input type="time" id="v-ifim" value="${esc(d.intFim||'')}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label for="v-turma">Turma</label><select id="v-turma"><option value="">Automática (a que tiver menos gente)</option><option value="A"${d.turma==='A'?' selected':''}>${esc(nomeTurma('A', ui.mes))}</option><option value="B"${d.turma==='B'?' selected':''}>${esc(nomeTurma('B', ui.mes))}</option></select></div>
+        <div class="field"><label for="v-obs">Observação</label><input id="v-obs" maxlength="60" placeholder="ex.: substituir o Fulano" value="${esc(d.obs||'')}"></div>
+      </div>
+      <div class="hint" style="font-size:12px;color:var(--ink-soft);">Ao mudar a entrada, a saída é preenchida 12 horas depois (dá para trocar). Intervalo em branco = o app escolhe sozinho. Caixas não têm intervalo.</div>
+      <div class="nv-msg" id="v-erro"></div>
+      <input type="hidden" id="v-id" value="${esc(id||'')}">
+      <div class="modal-actions"><button type="button" class="btn btn-light" id="v-voltar">Voltar</button><button type="submit" class="btn btn-amber">Salvar vaga</button></div>
+    </form>`, id ? 'Editar vaga' : 'Nova vaga');
+  document.getElementById('v-int').hidden = d.setor === 'caixas';
+}
+function salvarVaga(ev){
+  ev.preventDefault();
+  const g = k => document.getElementById(k).value.trim();
+  const v = { id: g('v-id') || uidVaga(), setor: g('v-setor'), ini: g('v-ini').slice(0,5), fim: g('v-fim').slice(0,5), intIni: g('v-iini').slice(0,5), intFim: g('v-ifim').slice(0,5),
+              turno: g('v-turno'), turma: g('v-turma'), obs: g('v-obs').slice(0,60), criadaEm: new Date().toISOString() };
+  const erro = m => { const e = document.getElementById('v-erro'); e.className = 'nv-msg erro'; e.textContent = m; };
+  if(!v.ini || !v.fim) return erro('Informe a entrada e a saída.');
+  if(v.setor === 'caixas'){ v.intIni = v.intFim = ''; }
+  if(!!v.intIni !== !!v.intFim) return erro('Informe o início e o fim do intervalo, ou deixe os dois em branco.');
+  if(v.intIni){
+    const dur = mod(minutos(v.fim) - minutos(v.ini), 1440) || 1440, de = mod(minutos(v.intIni) - minutos(v.ini), 1440), ate = mod(minutos(v.intFim) - minutos(v.ini), 1440);
+    if(de >= dur || ate > dur || ate <= de) return erro('O intervalo precisa ficar dentro do horário de trabalho.');
+  }
+  state.vagas = (state.vagas || []).filter(x=> x.id !== v.id).concat([v]);
+  salvar(); render(); abrirVagas('Vaga salva: ' + rotuloVaga(v), 'ok');
+}
+function preencherVaga(id){
+  const v = (state.vagas||[]).find(x=> x.id===id); if(!v) return abrirVagas();
+  const doRH = (typeof rhPend !== 'undefined' ? rhPend : []).filter(p=> p.tipo !== 'desligado' && !naEscala(p.nome));
+  modalNuvem(`
+    <form id="v-preencher" style="display:flex;flex-direction:column;gap:12px;padding:0;">
+      <div class="vaga"><span class="v-h">${esc(v.ini)} às ${esc(v.fim)}</span><div class="v-det">${esc(rotuloVaga(v))}${v.intIni ? ' · intervalo ' + esc(v.intIni) + ' às ' + esc(v.intFim) : ''}</div></div>
+      ${doRH.length ? `<div class="field"><label for="v-rh">Funcionário aprovado no RH</label><select id="v-rh"><option value="">Digitar o nome</option>${doRH.map(p=>`<option value="${esc(p.id)}">${esc(p.nome)}${p.cargo ? ' · ' + esc(p.cargo) : ''}</option>`).join('')}</select></div>` : ''}
+      <div class="field"><label for="v-nome">Nome completo do funcionário</label><input id="v-nome" autocomplete="off"></div>
+      <input type="hidden" id="v-pid" value="${esc(v.id)}">
+      <div class="nv-msg" id="v-erro2"></div>
+      <div class="modal-actions"><button type="button" class="btn btn-light" id="v-voltar">Voltar</button><button type="submit" class="btn btn-amber">Colocar na escala</button></div>
+    </form>`, 'Preencher vaga');
+  setTimeout(()=>{ const n = document.getElementById('v-nome'); if(n) n.focus(); }, 50);
+}
+async function confirmarPreencher(ev){
+  ev.preventDefault();
+  const v = (state.vagas||[]).find(x=> x.id===document.getElementById('v-pid').value); if(!v) return abrirVagas();
+  const sel = document.getElementById('v-rh'), p = sel && sel.value ? rhPend.find(x=> x.id===sel.value) : null;
+  const nome = p ? p.nome : document.getElementById('v-nome').value.trim();
+  const erro = m => { const e = document.getElementById('v-erro2'); e.className = 'nv-msg erro'; e.textContent = m; };
+  if(normNome(nome).split(' ').length < 2) return erro('Informe o nome completo.');
+  if(naEscala(nome)) return erro('Já existe um funcionário com esse nome na escala.');
+  const e = criarDaVaga(v, nome, p ? (p.rh || '') : '');
+  if(typeof aplicarRosterRH === 'function') aplicarRosterRH();
+  salvar(); render();
+  if(p){ try{ await api('rhResolver', { id: p.id, status: 'feito' }); rhPend = rhPend.filter(x=> x.id !== p.id); const b = document.getElementById('btn-rh'); if(b){ b.hidden = !rhPend.length; document.getElementById('rh-n').textContent = rhPend.length; } }catch(x){} }
+  abrirVagas(e.nome + ' entrou na escala: ' + horarioDe(e) + (modelo12() ? ' · ' + nomeTurma(distribuicao12()[e.id].turma, ui.mes) : '') + '. Publique de novo para ele ver no app.', 'ok');
+}
+document.addEventListener('click', ev=>{
+  const b = ev.target.closest && ev.target.closest('button'); if(!b) return;
+  if(b.id==='btn-vagas' || b.id==='pill-vagas' || b.id==='v-voltar') return abrirVagas();
+  if(b.id==='v-nova') return formVaga(null);
+  if(b.dataset.veditar) return formVaga(b.dataset.veditar);
+  if(b.dataset.vpreencher) return preencherVaga(b.dataset.vpreencher);
+  if(b.dataset.vexcluir){
+    const v = (state.vagas||[]).find(x=> x.id===b.dataset.vexcluir);
+    if(v && confirm('Excluir a vaga ' + rotuloVaga(v) + '?')){ state.vagas = state.vagas.filter(x=> x !== v); salvar(); render(); abrirVagas('Vaga excluída.', 'ok'); }
+  }
+});
+document.addEventListener('submit', ev=>{
+  if(ev.target.id==='v-form') salvarVaga(ev);
+  if(ev.target.id==='v-preencher') confirmarPreencher(ev);
+});
+document.addEventListener('change', ev=>{
+  const el = ev.target;
+  if(el.id==='v-ini' && el.value){ const f = document.getElementById('v-fim'); f.value = hhmm(minutos(el.value.slice(0,5)) + 720); }
+  if(el.id==='v-iini' && el.value){ document.getElementById('v-ifim').value = hhmm(minutos(el.value.slice(0,5)) + Math.min(120, Math.max(60, Number(state.intervaloMin) || 60))); }
+  if(el.id==='v-setor') document.getElementById('v-int').hidden = el.value === 'caixas';
+  if(el.id==='v-rh'){ const p = rhPend.find(x=> x.id===el.value); document.getElementById('v-nome').value = p ? p.nome : ''; }
+  if(el.id==='v-copia' && el.value){
+    const e = state.employees.find(x=> x.id===Number(el.value)); if(!e) return;
+    const v = vagaDe(e), set = (k, val) => { document.getElementById(k).value = val || ''; };
+    set('v-setor', v.setor); set('v-ini', v.ini); set('v-fim', v.fim); set('v-iini', v.intIni); set('v-ifim', v.intFim); set('v-turno', v.turno); set('v-turma', v.turma); set('v-obs', v.obs);
+    document.getElementById('v-int').hidden = v.setor === 'caixas';
+  }
+});
 
 // ---------- exportar ----------
 function exportarExcel(){
@@ -3106,6 +3277,7 @@ function abrirRH(msg){
         <div class="field"><label>Setor</label><select data-rhsetor="${esc(p.id)}"><option value="pista"${st==='pista'?' selected':''}>Pista</option><option value="caixas"${st==='caixas'?' selected':''}>Caixas</option></select></div>
         <div class="field"><label>Horário no 5x2</label><select data-rhturno="${esc(p.id)}">${TURNOS.map(t=>`<option${t==='06:00 às 14:00'?' selected':''}>${esc(t)}</option>`).join('')}</select></div>
       </div>
+      ${(state.vagas||[]).length ? `<div class="field" style="margin-top:6px"><label>Usar uma vaga (já entra com horário, intervalo e turma)</label><select data-rhvaga="${esc(p.id)}"><option value="">Não usar vaga</option>${ordenarVagas(state.vagas).map(v=>`<option value="${esc(v.id)}"${v.setor===st && state.vagas.filter(x=>x.setor===st).length===1?' selected':''}>${esc(rotuloVaga(v))}</option>`).join('')}</select></div>` : ''}
       <div class="rh-acoes"><button class="btn btn-amber" data-rhadd="${esc(p.id)}">Adicionar à escala</button><button class="btn btn-light" data-rhign="${esc(p.id)}">Não entra na escala</button></div></div>`;
   };
   modalNuvem(`
@@ -3159,6 +3331,12 @@ document.addEventListener('click', async ev=>{
     b.disabled = true;
     if(b.dataset.rhadd){
       if(naEscala(p.nome)) return resolverRH(id, 'feito', p.nome + ' já estava na escala.');
+      const selV = document.querySelector(`[data-rhvaga="${id}"]`), vg = selV && selV.value ? (state.vagas||[]).find(v=> v.id===selV.value) : null;
+      if(vg){
+        const novo = criarDaVaga(vg, p.nome, p.rh || '');
+        aplicarRosterRH(); salvar(); render();
+        return resolverRH(id, 'feito', p.nome + ' entrou na escala na vaga ' + rotuloVaga(vg) + '. Publique de novo para ele ver.');
+      }
       const setor = document.querySelector(`[data-rhsetor="${id}"]`).value, turno = document.querySelector(`[data-rhturno="${id}"]`).value;
       const nid = Math.max(0, ...state.employees.map(x=>x.id)) + 1;
       state.employees.push({ id:nid, nome:normNome(p.nome), setor, turno, folgaFixa:false, feriasIni:'', feriasFim:'', domingo: grupoMenosUsado(setor, turno, nid), h12:null, intervalos:{}, rh: p.rh || '' });
