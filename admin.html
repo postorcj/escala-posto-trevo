@@ -1570,7 +1570,7 @@ function abrirModal(id){
         </div>
         ${campoRH(e)}
         <div class="modal-actions">
-          ${e ? `<button type="button" class="btn btn-danger" id="m-excluir">Excluir</button>` : '<span></span>'}
+          ${e ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="btn btn-danger" id="m-excluir">Excluir</button>${ajustesDe(e.id).length ? `<button type="button" class="btn btn-light" id="m-limpar-aj" title="Volta os dias trocados à mão deste funcionário para a regra da escala">Desfazer ${ajustesDe(e.id).length} ajuste${ajustesDe(e.id).length>1?'s':''} à mão</button>` : ''}</div>` : '<span></span>'}
           <div><button type="button" class="btn btn-light" id="m-cancelar">Cancelar</button><button type="submit" class="btn btn-amber">Salvar</button></div>
         </div>
       </form>
@@ -1660,12 +1660,33 @@ function salvarModal(ev){
   if(t12 || tu12) manual[id] = { ...(manual[id]||{}), ...(t12 ? {turno:t12} : {}), ...(tu12 ? {turma:tu12} : {}) };
   else delete manual[id];
   if(setor === 'apoio') delete manual[id]; // escritório e apoio não entram nas turmas do 12x36
+  // mudou a regra das folgas (folga fixa, setor, grupo de domingo, turno ou turma): os dias trocados à mão
+  // deixam de fazer sentido. Pergunta e limpa, para a escala se organizar de novo pela regra nova.
+  if(e0){
+    const mudouRegra = e0.folgaFixa !== folgaFixa || e0.setor !== setor || (document.getElementById('m-domingo').value && e0.domingo !== domingo)
+      || (antes && ((tu12 && tu12 !== antes.turma) || (t12 && t12 !== antes.turno)));
+    const aj = ajustesDe(id);
+    if(mudouRegra && aj.length && confirm(`${nome} tem ${aj.length} dia${aj.length>1?'s':''} trocado${aj.length>1?'s':''} à mão a partir de ${nomeMes(ui.mes)}.\n\nApagar esses ajustes para a escala se organizar pela regra nova${folgaFixa && !e0.folgaFixa ? ' (folga fixa no sábado e no domingo)' : ''}?`))
+      aj.forEach(k=> delete state.overrides[k]);
+  }
   salvar(); fecharModal(); render();
   if(ui.rhReaplicar){ ui.rhReaplicar = false; aplicarFeriasRHAgora(true); }
   // veio dos "Novos do RH": o aviso já foi resolvido
   if(pendEscolhido){ api('rhResolver', { id: pendEscolhido, status: 'feito' }).then(()=>{ rhPend = rhPend.filter(x=> x.id !== pendEscolhido); const b = document.getElementById('btn-rh'); if(b){ b.hidden = !rhPend.length; document.getElementById('rh-n').textContent = rhPend.length; } }).catch(()=>{}); }
 }
 
+// dias trocados à mão de um funcionário, do mês aberto em diante
+function ajustesDe(id){
+  const ini = ui.mes + '-01';
+  return Object.keys(state.overrides || {}).filter(k=>{ const [i, d] = k.split('|'); return Number(i) === Number(id) && d >= ini; });
+}
+function limparAjustesFunc(){
+  const e = state.employees.find(x=> x.id===ui.editId); if(!e) return;
+  const aj = ajustesDe(e.id);
+  if(!aj.length || !confirm(`Desfazer ${aj.length} ajuste${aj.length>1?'s':''} à mão de ${e.nome} (de ${nomeMes(ui.mes)} em diante)?\nOs dias voltam a seguir a regra da escala.`)) return;
+  aj.forEach(k=> delete state.overrides[k]);
+  salvar(); fecharModal(); render();
+}
 function excluir(){
   const e = state.employees.find(x=>x.id===ui.editId);
   if(!e || !confirm(`Remover ${e.nome} da escala?`)) return;
@@ -2208,6 +2229,7 @@ document.addEventListener('click', ev=>{
     }
     case 'm-fechar': case 'm-cancelar': fecharModal(); break;
     case 'm-excluir': excluir(); break;
+    case 'm-limpar-aj': limparAjustesFunc(); break;
   }
 });
 document.addEventListener('submit', ev=>{
