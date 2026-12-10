@@ -2313,7 +2313,12 @@ function guardarNuvem(){
 
 async function api(acao, dados){
   if(!nuvem.url) throw new Error('Informe o endereço do servidor.');
-  const r = await fetch(nuvem.url, { method:'POST', body: JSON.stringify({ acao, token: nuvem.token, ...(dados||{}) }) });
+  // se o servidor não responder em 40 segundos, desiste (antes ficava "salvando…" para sempre)
+  const ctl = new AbortController(), limite = setTimeout(()=> ctl.abort(), 40000);
+  let r;
+  try{ r = await fetch(nuvem.url, { method:'POST', body: JSON.stringify({ acao, token: nuvem.token, ...(dados||{}) }), signal: ctl.signal }); }
+  catch(e){ throw new Error(e.name === 'AbortError' ? 'O servidor demorou demais para responder.' : 'Sem conexão com o servidor.'); }
+  finally{ clearTimeout(limite); }
   if(!r.ok) throw new Error('Servidor respondeu ' + r.status + '. Confira o endereço da implantação.');
   const j = await r.json();
   if(j.sair){ nuvem.token = ''; guardarNuvem(); statusNuvem('off', 'Sessão encerrada. Entre de novo.'); travar('Sua sessão terminou. Digite a senha de novo.'); }
@@ -2329,8 +2334,13 @@ function statusNuvem(st, msg){
 }
 
 // salva na nuvem 1,5s depois da última alteração
+// "sujo" = há alteração feita neste aparelho que ainda não chegou à nuvem (sobrevive a fechar a página)
+const marcarSujo = v => { try{ v ? localStorage.setItem(NUVEM_KEY + '-sujo', '1') : localStorage.removeItem(NUVEM_KEY + '-sujo'); }catch(e){} };
+const estaSujo = () => { try{ return localStorage.getItem(NUVEM_KEY + '-sujo') === '1'; }catch(e){ return false; } };
+let nuvemRetry = null;
 function agendarNuvem(){
   if(!nuvem.token) return;
+  marcarSujo(true);
   clearTimeout(nuvemTimer);
   statusNuvem('salvando');
   nuvemTimer = setTimeout(enviarNuvem, 1500);
@@ -2341,20 +2351,30 @@ async function enviarNuvem(){
   nuvemOcupada = true;
   try{
     const r = await api('estadoSalvar', { estado: JSON.stringify(state), base: nuvem.versao });
-    if(r.ok){ nuvem.versao = r.versao; guardarNuvem(); statusNuvem('ok', 'salvo às ' + new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})); }
+    if(r.ok){ nuvem.versao = r.versao; guardarNuvem(); if(!nuvemPendente) marcarSujo(false); statusNuvem('ok', 'salvo às ' + new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})); }
     else if(r.conflito){
       alert('A escala foi alterada em outro aparelho. Vou carregar a versão mais nova da nuvem; refaça o último ajuste, se precisar.');
       await baixarNuvem();
     }
     else if(!r.sair) statusNuvem('erro', r.erro);
-  }catch(e){ statusNuvem('erro', 'Sem conexão. Ficou salvo neste aparelho; tento de novo na próxima alteração.'); }
+  }catch(e){ statusNuvem('erro', (e.message || 'Sem conexão.') + ' Ficou salvo neste aparelho; tento de novo sozinho em 20 segundos.'); }
   nuvemOcupada = false;
+  // não chegou à nuvem: tenta de novo sozinho
+  clearTimeout(nuvemRetry);
+  if(nuvem.status === 'erro' && nuvem.token && estaSujo()) nuvemRetry = setTimeout(enviarNuvem, 20000);
   if(nuvemPendente){ nuvemPendente = false; enviarNuvem(); }
 }
 async function baixarNuvem(){
   const r = await api('estadoCarregar');
   if(!r.ok) throw new Error(r.erro || 'Não consegui carregar a escala da nuvem.');
+  // alteração deste aparelho que não chegou à nuvem (ex.: a página foi fechada salvando) e a nuvem não mudou desde então:
+  // manda a deste aparelho em vez de apagar com a da nuvem
+  if(r.estado && estaSujo() && Number(r.versao) === Number(nuvem.versao)){
+    const sv = await api('estadoSalvar', { estado: JSON.stringify(state), base: r.versao });
+    if(sv.ok){ nuvem.versao = sv.versao; guardarNuvem(); marcarSujo(false); render(); statusNuvem('ok', 'salvo'); checarRH(true); return 'enviou'; }
+  }
   if(r.estado){
+    marcarSujo(false);
     const s = JSON.parse(r.estado);
     if(s && Array.isArray(s.employees)){ state = s; aplicarPadroes(); try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){} }
     nuvem.versao = r.versao; guardarNuvem();
@@ -2654,7 +2674,7 @@ document.addEventListener('click', async ev=>{
   const el = ev.target.closest('button');
   if(!el) return;
   try{
-    if(el.id==='btn-nuvem') return abrirNuvem();
+    if(el.id==='btn-nuvem'){ if(nuvem.token && nuvem.status !== 'ok' && estaSujo()) enviarNuvem(); return abrirNuvem(); }
     if(el.id==='nv-voltar') return abrirNuvem();
     if(el.id==='nv-publicar') return abrirPublicar();
     if(el.id==='nv-acessos') return abrirAcessos();
