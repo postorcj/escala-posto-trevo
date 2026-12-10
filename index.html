@@ -217,7 +217,7 @@ function sair(){ desligarAvisoAoSair(); sessao = null; atual = null; gravar(K_SE
 async function carregarMes(mes){
   document.getElementById('btn-sair').hidden = false;
   document.getElementById('t-nome').textContent = sessao.nome ? primeiroNome(sessao.nome) : 'Minha escala';
-  document.getElementById('t-sub').textContent = (sessao.setor==='caixas' ? 'Caixa' : 'Pista') + ' · Posto Trevo';
+  document.getElementById('t-sub').textContent = (sessao.setor==='caixas' ? 'Caixa' : sessao.setor==='apoio' ? 'Escritório e apoio' : 'Pista') + ' · Posto Trevo';
   if(!atual) app().innerHTML = '<div class="carregando">Carregando a sua escala…</div>';
   const cache = ler(K_CACHE) || {};
   try{

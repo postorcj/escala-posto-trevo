@@ -450,6 +450,7 @@ body:not(.travado) .trava{display:none;}
     <div class="tabs" role="tablist">
       <button id="tab-pista" data-tab="pista">Pista (<span id="n-pista">0</span>)</button>
       <button id="tab-caixas" data-tab="caixas">Caixas (<span id="n-caixas">0</span>)</button>
+      <button id="tab-apoio" data-tab="apoio" title="Escritório, limpeza e troca de óleo: sempre na escala 5x2">Escritório e apoio (<span id="n-apoio">0</span>)</button>
     </div>
     <div class="ctl-group">
       <label for="f-mes">Mês</label>
@@ -529,9 +530,9 @@ const EPOCH = Date.UTC(2026, 0, 5);
 const STORAGE_KEY = 'escala-trevo-v1';
 const GRUPOS = ['A','B','C'];
 const PERIODOS = { manha:'Manhã', tarde:'Tarde', noite:'Noite' };
-const SETORES = { pista:'Pista / Frentistas', caixas:'Caixas' };
+const SETORES = { pista:'Pista / Frentistas', caixas:'Caixas', apoio:'Escritório e apoio' };
 const DIA_LETRA = ['D','S','T','Q','Q','S','S'];
-const TURNOS = ['05:00 às 13:00','06:00 às 14:00','07:00 às 15:00','08:00 às 16:00','13:00 às 21:00','14:00 às 22:00','15:00 às 23:00','22:00 às 06:00'];
+const TURNOS = ['05:00 às 13:00','06:00 às 14:00','07:00 às 15:00','07:30 às 17:30','08:00 às 16:00','08:00 às 17:00','08:00 às 18:00','13:00 às 21:00','14:00 às 22:00','15:00 às 23:00','22:00 às 06:00'];
 
 const PADRAO = [
   { id:1,  nome:'LEONARDO LUCAS VIEIRA', setor:'pista', turno:'05:00 às 13:00' },
@@ -631,9 +632,16 @@ const HORARIOS12 = {
 const DOZE_PADRAO = { horarios:{ pista:{dia:'06:00', noite:'18:00'}, caixas:{dia:'06:00', noite:'18:00'} }, posNoite:{ pista:1, caixas:1 }, manual:{}, noite1:true };
 const MINIMOS12_PADRAO = { pista:{ dia:6, noite:1 }, caixas:{ dia:1, noite:1 } };
 // 12x36 tem duas versões: a atual (12h trabalhadas, 42h/semana) e a de 40h/semana (intervalos maiores)
-function modelo12(){ return state.modelo === '12x36' || state.modelo === '12x36-40'; }
-function modelo40(){ return state.modelo === '12x36-40'; }
-function nomeModelo(m){ m = m || state.modelo; return m === '12x36-40' ? '12x36 · 40h' : m === '12x36' ? '12x36 · 42h' : '5x2'; }
+// Escritório, limpeza e troca de óleo (setor "apoio") trabalham SEMPRE no 5x2, junto com a pista e os caixas no 12x36.
+// Enquanto calcula alguma coisa deles, o app liga SO5x2 e todas as regras passam a ser as do 5x2.
+let SO5x2 = false;
+const ehApoio = e => !!e && e.setor === 'apoio';
+function com5x2(fn){ const antes = SO5x2; SO5x2 = true; try{ return fn(); } finally{ SO5x2 = antes; } }
+const apoioNo12 = e => ehApoio(e) && !SO5x2 && (state.modelo === '12x36' || state.modelo === '12x36-40');
+const FUNCOES_APOIO = ['Escritório', 'Limpeza', 'Troca de óleo', 'Outro'];
+function modelo12(){ return !SO5x2 && (state.modelo === '12x36' || state.modelo === '12x36-40'); }
+function modelo40(){ return !SO5x2 && state.modelo === '12x36-40'; }
+function nomeModelo(m){ m = m || (SO5x2 ? '5x2' : state.modelo); return m === '12x36-40' ? '12x36 · 40h' : m === '12x36' ? '12x36 · 42h' : '5x2'; }
 // Escala de 40h: 12h no posto com o intervalo dentro (35 min = 11h25 trabalhadas = 39,96h por semana; 1h = 11h = 38,5h)
 const TRAB40 = 685;
 const CFG40_PADRAO = { pista: 60, caixas: 60 }; // intervalo em minutos, dentro das 12h no posto
@@ -750,6 +758,7 @@ function gerar12(g){
   const base = {};
   state.employees.forEach(e=>{
     const info = d12[e.id];
+    if(!info) return; // escritório e apoio: calculados no 5x2
     for(let t = g.inicio; t <= g.lastSun; t += DAY){
       const k = e.id + '|' + toIso(t);
       const aus = ausencia(e, t);
@@ -764,6 +773,7 @@ function gerar12(g){
 // Horário de trabalho de cada funcionário no modelo escolhido.
 // No 12x36 vale o horário próprio dele (se tiver) ou o do setor para o turno dele (dia ou noite).
 function horarioDe(e, d12){
+  if(apoioNo12(e)) return com5x2(()=> horarioDe(e, null));
   if(modelo12()){
     // na escala de 40h vale a mesma entrada, e a saída é a entrada + 12h
     if(e.h12 && e.h12.ini && e.h12.fim) return modelo40() ? faixa(e.h12.ini, e.setor) : e.h12.ini + ' às ' + e.h12.fim;
@@ -787,7 +797,10 @@ function duracaoIntervalo(durTurno){
 }
 function intervalosAuto(d12){
   const grupos = {}, out = {};
+  // escritório e apoio: intervalos do 5x2, guardados à parte
+  if(modelo12() && state.employees.some(ehApoio)) Object.defineProperty(out, '__5x2', { value: com5x2(()=> intervalosAuto(null)), enumerable:false });
   state.employees.forEach(e=>{
+    if(modelo12() && ehApoio(e)) return;
     const h = horarioDe(e, d12);
     const k = e.setor + '|' + h + (modelo12() && d12 ? '|' + d12[e.id].turma : '');
     (grupos[k] = grupos[k] || []).push(e);
@@ -810,6 +823,7 @@ function intervalosAuto(d12){
 }
 // intervalo de um funcionário no modelo aberto: o escolhido à mão ou o automático
 function intervaloDe(e, d12, autoMap){
+  if(apoioNo12(e)) return com5x2(()=> intervaloDe(e, null, autoMap && autoMap.__5x2));
   if(e.semIntervalo) return { indenizado:true, semIntervalo:true, texto:'Sem intervalo (indenizado)' };
   if(modelo12() && semIntervalo12(e.setor, (d12 || distribuicao12())[e.id] ? (d12 || distribuicao12())[e.id].turno : 'dia')) return { indenizado:true, semIntervalo:true, texto: 'Sem intervalo (indenizado)' };
   if(modelo12() && !modelo40() && cfg12().intervaloIndenizado) return { indenizado:true, texto:'Intervalo indenizado' };
@@ -820,6 +834,7 @@ function intervaloDe(e, d12, autoMap){
 }
 // confere o intervalo com a CLT
 function avisosIntervalo(e, d12){
+  if(apoioNo12(e)) return com5x2(()=> avisosIntervalo(e, null));
   const it = intervaloDe(e, d12);
   const h = horarioDe(e, d12), dt = duracaoTurnoMin(h), min = intervaloMinimo(dt);
   if(!it){ return min ? [`Sem intervalo (jornada de ${String(dt/60).replace('.', ',')}h pede ${min===60?'1 hora':'15 minutos'})`] : []; }
@@ -836,6 +851,7 @@ function avisosIntervalo(e, d12){
 
 // grupo de uma pessoa na tabela (no 5x2: período; no 12x36: dia/noite + turma)
 function grupoTabela(e, d12){
+  if(ehApoio(e)){ const f = e.funcao || 'Outro'; return { chave: 'f-' + f, nome: f }; }
   if(modelo12()){
     const i = d12[e.id];
     return { chave: i.turno + i.turma, nome: (i.turno==='dia' ? 'Dia' : 'Noite') + ' · turma ' + i.turma };
@@ -978,6 +994,7 @@ function gerar(mes){
   if(modelo12()){
     const g = { first, last, firstMon, lastSun, inicio };
     g.base = gerar12(g);
+    if(state.employees.some(ehApoio)) Object.assign(g.base, com5x2(()=> gerar(mes)).base);
     return g;
   }
 
@@ -987,7 +1004,7 @@ function gerar(mes){
   const fases = fasesRodizio();
   const cobIds = [cobridor('pista'), cobridor('caixas')].filter(Boolean).map(e=>e.id).concat(rv ? rv.ids : []).concat(fsId ? [fsId] : []).concat(Object.keys(fases).map(Number));
   const fixo = e => (cobIds.includes(e.id) || e.folgaFixa) ? 0 : 1;
-  const emps = state.employees.slice().sort((a,b)=>
+  const emps = state.employees.filter(e=> !SO5x2 || ehApoio(e)).sort((a,b)=>
     fixo(a)-fixo(b) || a.setor.localeCompare(b.setor) || periodo(a.turno).localeCompare(periodo(b.turno)) ||
     horaEntrada(a.turno)-horaEntrada(b.turno) || a.id-b.id);
   const run = {}, ultimoPar = {};
@@ -1089,6 +1106,7 @@ function valor(g, id, t){
 
 // ---------- conferência das regras ----------
 function conferir(e, g){
+  if(apoioNo12(e)) return com5x2(()=> conferir(e, g));
   const avisos = [];
   for(let ws = g.firstMon; ws <= g.lastSun; ws += 7*DAY){
     let f=0, v=0;
@@ -1137,6 +1155,9 @@ function conferir(e, g){
 
 // ---------- tela ----------
 function ordenar(lista){
+  const fA = e => ehApoio(e) ? 10 + FUNCOES_APOIO.indexOf(e.funcao || 'Outro') : 0;
+  if(lista.some(ehApoio) && lista.some(e=> !ehApoio(e))) return lista.sort((a,b)=> fA(a)-fA(b) || 0) && ordenar(lista.filter(e=>!ehApoio(e))).concat(ordenar(lista.filter(ehApoio)));
+  if(lista.length && ehApoio(lista[0])) return lista.sort((a,b)=> fA(a)-fA(b) || horaEntrada(a.turno)-horaEntrada(b.turno) || a.nome.localeCompare(b.nome));
   if(modelo12()){
     const d12 = distribuicao12();
     const k = e => (d12[e.id].turno==='dia' ? 0 : 2) + (d12[e.id].turma==='A' ? 0 : 1);
@@ -1318,6 +1339,9 @@ function contarNoPeriodo(lista, g, p, t){
 }
 
 function render(){
+  // a aba do escritório e apoio é sempre 5x2; as outras seguem a escala escolhida
+  const quer5 = ui.setor==='apoio' && (state.modelo === '12x36' || state.modelo === '12x36-40');
+  if(quer5 !== SO5x2){ const a = SO5x2; SO5x2 = quer5; try{ return render(); } finally{ SO5x2 = a; } }
   const g = ultimaGeracao = gerar(ui.mes);
   // seletor de quem cobre a noite no fim de semana (do setor aberto)
   const selCobre = document.getElementById('f-cobre');
@@ -1326,7 +1350,9 @@ function render(){
   const selModo = document.getElementById('f-modo');
   selModo.value = rodizioAtivo() ? 'rodizio4' : 'equilibrado';
   selModo.hidden = document.getElementById('lbl-modo').hidden = ui.setor !== 'pista' || modelo12();
-  selCobre.hidden = document.querySelector('label[for="f-cobre"]').hidden = modelo12();
+  selCobre.hidden = document.querySelector('label[for="f-cobre"]').hidden = modelo12() || ui.setor === 'apoio';
+  const selEsc = document.getElementById('f-modelo'); selEsc.disabled = ui.setor === 'apoio';
+  selEsc.title = ui.setor === 'apoio' ? 'Escritório e apoio trabalham sempre na escala 5x2' : '';
   const selM = document.getElementById('f-modelo');
   selM.querySelector('option[value="5x2"]').hidden = selM.querySelector('option[value="5x2"]').disabled = !!state.ocultar5x2;
   selM.value = state.modelo || '12x36';
@@ -1343,6 +1369,7 @@ function render(){
 
   document.getElementById('n-pista').textContent = state.employees.filter(e=>e.setor==='pista').length;
   document.getElementById('n-caixas').textContent = state.employees.filter(e=>e.setor==='caixas').length;
+  document.getElementById('n-apoio').textContent = state.employees.filter(e=>e.setor==='apoio').length;
   document.querySelectorAll('.tabs button').forEach(b=> b.classList.toggle('on', b.dataset.tab===ui.setor));
   document.getElementById('f-mes').value = ui.mes;
   document.getElementById('sheet-title').textContent = SETORES[ui.setor] + ' · ' + nomeMes(ui.mes) + ' · ' + nomeModelo();
@@ -1472,8 +1499,10 @@ function completarSaida12(){
   sai.value = hhmm(minutos(ent.value.slice(0,5)) + span12(st ? st.value : 'pista', turno));
 }
 function abrirModal(id){
+  const e0 = id ? state.employees.find(x=>x.id===id) : null;
+  if((e0 ? ehApoio(e0) : ui.setor==='apoio') && modelo12()) return com5x2(()=> abrirModal(id)); // escritório e apoio: cadastro no 5x2
   ui.editId = id || null;
-  const e = id ? state.employees.find(x=>x.id===id) : null;
+  const e = e0;
   const turnos = TURNOS.slice();
   if(e && !turnos.includes(e.turno)) turnos.push(e.turno);
   const m12 = (e && (cfg12().manual||{})[e.id]) || {};
@@ -1488,7 +1517,7 @@ function abrirModal(id){
         <div class="field"><label for="m-nome">Nome completo</label><input id="m-nome" required value="${e?esc(e.nome):''}"></div>
         <div class="row2">
           <div class="field"><label for="m-setor">Setor</label>
-            <select id="m-setor"><option value="pista">Pista</option><option value="caixas">Caixas</option></select></div>
+            <select id="m-setor"><option value="pista">Pista</option><option value="caixas">Caixas</option><option value="apoio">Escritório e apoio (sempre 5x2)</option></select></div>
           <div class="field"><label for="m-ent">Entrada${modelo12() ? ' no 12x36' : ''}</label><input type="time" id="m-ent" required value="${horaAtual[0]}"></div>
         </div>
         <div class="row2">
@@ -1516,7 +1545,10 @@ function abrirModal(id){
           </select>
           <div class="hint">Cada grupo folga um domingo a cada 3 semanas. Deixe os grupos equilibrados dentro de cada período.</div>
         </div>
-        <label class="check"><input type="checkbox" id="m-fixa" ${e&&e.folgaFixa?'checked':''}> Folga fixa no sábado e no domingo</label>
+        <div class="field" id="m-funcao-box"><label for="m-funcao">Função</label>
+          <select id="m-funcao">${FUNCOES_APOIO.map(f=>`<option ${(e && e.funcao || 'Escritório')===f ? 'selected' : ''}>${f}</option>`).join('')}</select>
+          <div class="hint">Escritório, limpeza e troca de óleo trabalham sempre no 5x2 (2 folgas por semana), mesmo com a pista e os caixas no 12x36.</div></div>
+        <label class="check"><input type="checkbox" id="m-fixa" ${(e ? e.folgaFixa : ui.setor==='apoio') ? 'checked' : ''}> Folga fixa no sábado e no domingo</label>
         <div class="row2" ${modelo12() ? '' : 'hidden'}>
           <div class="field"><label for="m-12turno">No 12x36: turno</label>
             <select id="m-12turno">
@@ -1550,6 +1582,7 @@ function abrirModal(id){
 // "Sem intervalo" marcado: os campos do intervalo ficam bloqueados (não há o que preencher)
 function marcarSemIntervalo(){
   const c = document.getElementById('m-semint'); if(!c) return;
+  const fb = document.getElementById('m-funcao-box'); if(fb) fb.hidden = document.getElementById('m-setor').value !== 'apoio';
   const caixa = document.getElementById('m-setor').value === 'caixas' && modelo12();
   document.getElementById('m-semint-box').hidden = caixa; // caixa no 12x36 já trabalha sem intervalo
   ['m-int-ini','m-int-fim'].forEach(id=>{ const i = document.getElementById(id); i.disabled = c.checked && !caixa; if(i.disabled) i.value = ''; });
@@ -1558,6 +1591,7 @@ function fecharModal(){ ui.editId = null; document.getElementById('modal-root').
 
 function salvarModal(ev){
   ev.preventDefault();
+  if(document.getElementById('m-setor').value==='apoio' && modelo12()) return com5x2(()=> salvarModal(ev)); // escritório e apoio: 5x2
   const nome = document.getElementById('m-nome').value.trim().toUpperCase();
   if(!nome) return;
   const setor = document.getElementById('m-setor').value;
@@ -1596,7 +1630,8 @@ function salvarModal(ev){
   if(feriasIni && feriasFim < feriasIni){ alert('A data de fim das férias está antes do início.'); return; }
   const id = ui.editId || (Math.max(0, ...state.employees.map(x=>x.id)) + 1);
   const domingo = document.getElementById('m-domingo').value || grupoMenosUsado(setor, turno, id);
-  const dados = { id, nome, setor, turno, folgaFixa, feriasIni, feriasFim, domingo, h12, intervalos, semIntervalo };
+  const dados = { id, nome, setor, turno, folgaFixa, feriasIni, feriasFim, domingo, h12, intervalos, semIntervalo,
+                  funcao: setor === 'apoio' ? document.getElementById('m-funcao').value : '' };
   const selRH = document.getElementById('m-rh');
   const rhAntes = e0 ? (e0.rh || '') : '';
   if(selRH){ dados.rh = selRH.value; if(dados.rh !== rhAntes) ui.rhReaplicar = true; }
@@ -1613,6 +1648,7 @@ function salvarModal(ev){
   if(antes && tu12 && tu12 !== antes.turma){ congelar12(setor); manual = cfg12().manual; }
   if(t12 || tu12) manual[id] = { ...(manual[id]||{}), ...(t12 ? {turno:t12} : {}), ...(tu12 ? {turma:tu12} : {}) };
   else delete manual[id];
+  if(setor === 'apoio') delete manual[id]; // escritório e apoio não entram nas turmas do 12x36
   salvar(); fecharModal(); render();
   if(ui.rhReaplicar){ ui.rhReaplicar = false; aplicarFeriasRHAgora(true); }
 }
@@ -1620,7 +1656,7 @@ function salvarModal(ev){
 function excluir(){
   const e = state.employees.find(x=>x.id===ui.editId);
   if(!e || !confirm(`Remover ${e.nome} da escala?`)) return;
-  if(confirm(`Guardar o horário de ${e.nome} como VAGA EM ABERTO?\n\n${horarioDe(e)}${modelo12() ? ' · ' + (distribuicao12()[e.id].turno==='dia'?'dia':'noite') + ' · turma ' + distribuicao12()[e.id].turma : ''}\n\nAssim, quando entrar alguém, é só preencher a vaga e ele já entra com esse horário e intervalo.`)){
+  if(!ehApoio(e) && confirm(`Guardar o horário de ${e.nome} como VAGA EM ABERTO?\n\n${horarioDe(e)}${modelo12() ? ' · ' + (distribuicao12()[e.id].turno==='dia'?'dia':'noite') + ' · turma ' + distribuicao12()[e.id].turma : ''}\n\nAssim, quando entrar alguém, é só preencher a vaga e ele já entra com esse horário e intervalo.`)){
     state.vagas = state.vagas || []; state.vagas.push(vagaDe(e));
   }
   state.employees = state.employees.filter(x=>x.id!==e.id);
@@ -1688,7 +1724,7 @@ function formVaga(id){
   const v = id ? (state.vagas||[]).find(x=> x.id===id) : null;
   const h = horario12(ui.setor);
   const d = v || { setor: ui.setor, ini: partesTurno(h.dia)[0], fim: partesTurno(h.dia)[1], intIni:'', intFim:'', turno:'', turma:'', obs:'' };
-  const copia = ordenar(state.employees.slice()).map(e=> `<option value="${e.id}">${esc(e.nome)} (${esc(horarioDe(e))})</option>`).join('');
+  const copia = ordenar(state.employees.filter(e=> !ehApoio(e))).map(e=> `<option value="${e.id}">${esc(e.nome)} (${esc(horarioDe(e))})</option>`).join('');
   modalNuvem(`
     <form id="v-form" style="display:flex;flex-direction:column;gap:12px;padding:0;">
       <div class="field"><label for="v-copia">Copiar o horário de um funcionário (opcional)</label><select id="v-copia"><option value="">Escolha…</option>${copia}</select></div>
@@ -1789,12 +1825,15 @@ document.addEventListener('change', ev=>{
 });
 
 // ---------- exportar ----------
+// roda o cálculo de um setor na escala dele (escritório e apoio: sempre 5x2)
+function noSetor(setor, fn){ return setor==='apoio' && modelo12() ? com5x2(fn) : fn(); }
 function exportarExcel(){
   const g = gerar(ui.mes);
   const dias = [];
   for(let t = g.first; t <= g.last; t += DAY) dias.push(t);
   const wb = XLSX.utils.book_new();
-  Object.keys(SETORES).forEach(setor=>{
+  Object.keys(SETORES).forEach(setor=> noSetor(setor, ()=>{
+    if(setor==='apoio' && !state.employees.some(ehApoio)) return;
     const lista = ordenar(state.employees.filter(e=>e.setor===setor));
     const d12x = modelo12() ? distribuicao12() : null;
     const autoX = intervalosAuto(d12x);
@@ -1813,8 +1852,8 @@ function exportarExcel(){
     });
     const ws = XLSX.utils.aoa_to_sheet(linhas);
     ws['!cols'] = [{wch:15},{wch:15},{wch:36},{wch:12}, ...dias.map(()=>({wch:9})), {wch:10}];
-    XLSX.utils.book_append_sheet(wb, ws, setor==='pista' ? 'Pista' : 'Caixas');
-  });
+    XLSX.utils.book_append_sheet(wb, ws, setor==='pista' ? 'Pista' : setor==='caixas' ? 'Caixas' : 'Escritório e apoio');
+  }));
   XLSX.writeFile(wb, `escala-${ui.mes}.xlsx`);
 }
 
@@ -1839,6 +1878,7 @@ function abrirModalPdf(){
           <div style="display:flex;gap:18px;">
             <label class="check"><input type="checkbox" id="pdf-pista" checked> Pista</label>
             <label class="check"><input type="checkbox" id="pdf-caixas" checked> Caixas</label>
+            <label class="check"><input type="checkbox" id="pdf-apoio" ${state.employees.some(ehApoio)?'checked':''}> Escritório e apoio</label>
           </div>
           <div class="hint">Cada mês sai com uma página para cada setor marcado, todas no mesmo arquivo. Para um mês só, deixe "do mês" e "até o mês" iguais.</div>
         </div>
@@ -1855,7 +1895,7 @@ function gerarPdfDoModal(ev){
   ev.preventDefault();
   const de = document.getElementById('pdf-de').value;
   const ate = document.getElementById('pdf-ate').value;
-  const setores = ['pista','caixas'].filter(s=> document.getElementById('pdf-'+s).checked);
+  const setores = ['pista','caixas','apoio'].filter(s=> document.getElementById('pdf-'+s).checked);
   const erro = document.getElementById('pdf-erro');
   const falha = msg => { erro.textContent = msg; erro.hidden = false; };
   if(!de || !ate) return falha('Escolha os meses.');
@@ -1888,7 +1928,7 @@ function exportarPdf(meses, setores){
     const dias = [];
     for(let t = g.first; t <= g.last; t += DAY) dias.push(t);
 
-    setores.forEach(setor=>{
+    setores.forEach(setor=> noSetor(setor, ()=>{
       const lista = ordenar(state.employees.filter(e=>e.setor===setor));
       if(!lista.length) return;
       if(!primeira) doc.addPage();
@@ -2001,7 +2041,7 @@ function exportarPdf(meses, setores){
           doc.line(d.cell.x, d.cell.y, d.cell.x, d.cell.y + d.cell.height);
         },
       });
-    });
+    }));
   });
 
   const nome = meses.length === 1 ? `escala-${meses[0]}.pdf` : `escala-${meses[0]}_a_${meses[meses.length-1]}.pdf`;
@@ -2077,9 +2117,9 @@ document.addEventListener('click', ev=>{
     // folga <-> trabalho; se o dia original era de noite (N), voltar pro trabalho volta pra noite
     let novo = atual==='F' ? (['N','D','C'].includes(g.base[k]) ? g.base[k] : 'T') : 'F';
     // no 12x36 o dia extra é um plantão do turno dele (dia ou noite), pra contar na cobertura
-    if(novo==='T' && modelo12()){ const i = distribuicao12()[id]; novo = i && i.turno==='noite' ? 'N' : 'D'; }
     const e = state.employees.find(x=> x.id===Number(id));
-    const aviso = e ? avisoAjuste(e, g, k, t, novo) : '';
+    if(novo==='T' && modelo12() && !ehApoio(e)){ const i = distribuicao12()[id]; novo = i && i.turno==='noite' ? 'N' : 'D'; }
+    const aviso = e ? (apoioNo12(e) ? com5x2(()=> avisoAjuste(e, g, k, t, novo)) : avisoAjuste(e, g, k, t, novo)) : '';
     if(aviso && !confirm(aviso)) return;
     if(novo === g.base[k]) delete state.overrides[k]; else state.overrides[k] = novo;
     salvar(); render();
@@ -2372,6 +2412,7 @@ function descreverDia(e, s, t, d12, it){
   return { s, txt:'Trabalha', h:e.turno, i:int };
 }
 function infoEscala(e, d12, mes){
+  if(ehApoio(e)) return (e.funcao || 'Apoio') + ' · escala 5x2' + (e.folgaFixa ? ' · folga sábado e domingo' : '');
   if(d12) return (d12[e.id].turno==='dia' ? 'Plantão do dia' : 'Plantão da noite') + ' · ' + nomeTurma(d12[e.id].turma, mes);
   const f = fasesRodizio()[e.id];
   if(f !== undefined) return 'Rodízio de folgas · fase ' + (f+1);
@@ -2400,7 +2441,7 @@ function montarPublicacao(mes){
       dias.push({ d: new Date(t).getUTCDate(), w: dow(t), ...d });
     }
     lista.push({
-      id: e.id, nome: e.nome, setor: e.setor, mes, modelo: nomeModelo(),
+      id: e.id, nome: e.nome, setor: e.setor, mes, modelo: ehApoio(e) ? '5x2' : nomeModelo(), funcao: e.funcao || '',
       horario: horarioDe(e, d12), intervalo: it ? (it.indenizado ? it.texto : it.ini + ' às ' + it.fim) : '',
       info: infoEscala(e, d12, mes), domingosFolga: conferir(e, g).domF, dias,
       geradoEm: new Date().toISOString()
@@ -2489,7 +2530,7 @@ async function abrirAcessos(msgHtml){
   const linhas = ordenar(state.employees.slice()).map(e=>{
     const c = porId[e.id];
     const chip = !c || !c.temPin ? '<span class="chip chip-sem">sem PIN</span>' : c.ativo ? '<span class="chip chip-ok">ativo</span>' : '<span class="chip chip-bloq">bloqueado</span>';
-    return `<div class="nv-item"><div><b>${esc(e.nome)}</b>${chip}<small>${e.setor==='pista'?'Pista':'Caixas'}${c && c.ultimoAcesso ? ' · último acesso ' + esc(c.ultimoAcesso) : ''}${c && c.avisos ? ' · 🔔 aviso do intervalo ligado' : ''}</small></div>
+    return `<div class="nv-item"><div><b>${esc(e.nome)}</b>${chip}<small>${esc(SETORES[e.setor] || e.setor)}${c && c.ultimoAcesso ? ' · último acesso ' + esc(c.ultimoAcesso) : ''}${c && c.avisos ? ' · 🔔 aviso do intervalo ligado' : ''}</small></div>
       <div class="nv-acoes">
         <button class="btn btn-dark" data-pin="${e.id}">${c && c.temPin ? 'Novo PIN' : 'Gerar PIN'}</button>
         ${c && c.temPin ? `<button class="btn ${c.ativo?'btn-danger':'btn-light'}" data-ativar="${e.id}" data-valor="${c.ativo?0:1}">${c.ativo?'Bloquear':'Liberar'}</button>` : ''}
@@ -2599,7 +2640,7 @@ function ordenarLinhas(linhas, ordem){
     return a.nome.localeCompare(b.nome);
   });
 }
-function filtrarSetor(lista, setor){ return setor==='todos' ? lista : lista.filter(e=>e.setor===setor); }
+function filtrarSetor(lista, setor){ return setor==='todos' ? lista.filter(e=> !ehApoio(e)) : lista.filter(e=>e.setor===setor); }
 
 // Escala por dia: para cada data, quem trabalha (ordenado) e quem está de folga ou de férias
 // separa uma lista em Turma A (esquerda) e Turma B (direita)
@@ -2744,7 +2785,7 @@ function abrirRelatorios(){
         </div>
         <div class="row2">
           <div class="field"><label for="rel-setor">Setor</label>
-            <select id="rel-setor"><option value="todos">Pista e caixas</option><option value="pista">Só pista</option><option value="caixas">Só caixas</option></select></div>
+            <select id="rel-setor"><option value="todos">Pista e caixas</option><option value="pista">Só pista</option><option value="caixas">Só caixas</option><option value="apoio">Escritório e apoio (5x2)</option></select></div>
           <div style="display:flex;flex-direction:column;gap:6px;align-self:end;padding-bottom:6px;">
             <label class="check"><input type="checkbox" id="rel-separar" checked> Separar pista e caixas</label>
             ${modelo12() ? `<label class="check"><input type="checkbox" id="rel-lado" ${ui.relLado !== false ? 'checked' : ''}> Turma A e Turma B lado a lado</label>` : ''}
@@ -2762,6 +2803,12 @@ function abrirRelatorios(){
   verRelatorio();
 }
 function lerRelForm(){
+  const st = document.getElementById('rel-setor').value;
+  const rel = noSetor(st, lerRelForm0);
+  rel.modeloNome = st === 'apoio' ? '5x2' : nomeModelo();
+  return rel;
+}
+function lerRelForm0(){
   const tipo = document.getElementById('rel-tipo').value;
   document.getElementById('rel-datas').hidden = tipo !== 'dias';
   const setor = document.getElementById('rel-setor').value, ordem = document.getElementById('rel-ordem').value;
@@ -2783,7 +2830,7 @@ function abrirRelTela(){
   verRelatorio();
   const r = relUltimo;
   const titulo = (r.tipo==='lista' ? 'Lista de horários' : r.tipo==='quadro' ? 'Quadro de horários' : 'Escala por dia') + (r.lado ? ' · Turma A e Turma B' : '');
-  const sub = (r.setor==='todos' ? 'Pista e caixas' : SETORES[r.setor]) + ' · escala ' + nomeModelo() + ' · ordenado por ' + ORDENS[r.ordem].toLowerCase()
+  const sub = (r.setor==='todos' ? 'Pista e caixas' : SETORES[r.setor]) + ' · escala ' + (r.modeloNome || nomeModelo()) + ' · ordenado por ' + ORDENS[r.ordem].toLowerCase()
     + (r.tipo==='dias' ? ' · ' + ddmm(fromIso(r.de)) + (r.de!==r.ate ? ' a ' + ddmm(fromIso(r.ate)) : '') : '');
   fecharRelTela();
   const d = document.createElement('div');
@@ -2809,7 +2856,7 @@ function pdfRelatorio(){
   const doc = new jsPDF({ orientation: r.lado ? 'landscape' : 'portrait', unit:'mm', format:'a4' });
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
   const titulo = (r.tipo==='lista' ? 'LISTA DE HORÁRIOS' : r.tipo==='quadro' ? 'QUADRO DE HORÁRIOS' : 'ESCALA POR DIA') + (r.lado ? ' · TURMA A E TURMA B' : '');
-  const sub = (r.setor==='todos' ? 'Pista e caixas' : SETORES[r.setor]) + ' · escala ' + nomeModelo() + ' · ordenado por ' + ORDENS[r.ordem].toLowerCase()
+  const sub = (r.setor==='todos' ? 'Pista e caixas' : SETORES[r.setor]) + ' · escala ' + (r.modeloNome || nomeModelo()) + ' · ordenado por ' + ORDENS[r.ordem].toLowerCase()
     + (r.tipo==='dias' ? ' · ' + ddmm(fromIso(r.de)) + (r.de!==r.ate ? ' a ' + ddmm(fromIso(r.ate)) : '') : '');
   const cabecalho = () => {
     doc.setFont('helvetica','bold'); doc.setFontSize(13); doc.setTextColor(11,46,29);
@@ -2965,6 +3012,7 @@ function pdfRelatorio(){
 const DASH_PASSO = 15; // minutos por coluna
 const COR_TRAB = '#2463B5', COR_PAUSA = '#D99A00';
 function dadosDash(iso, setor){
+  if(setor==='apoio' && modelo12()) return com5x2(()=> dadosDash(iso, setor));
   const d12 = modelo12() ? distribuicao12() : null, autoI = intervalosAuto(d12);
   const gCache = {}, pessoas = [], folga = [], dia0 = fromIso(iso);
   [-1, 0].forEach(off=>{
@@ -3067,7 +3115,7 @@ function htmlDash(D){
   let agora = '';
   if(D.iso === hojeIsoDia()){
     const d = new Date(), m = d.getHours()*60 + d.getMinutes(), x = tot[Math.floor(m / DASH_PASSO)];
-    const nome = { pista:['frentista','frentistas'], caixas:['caixa','caixas'] };
+    const nome = { pista:['frentista','frentistas'], caixas:['caixa','caixas'], apoio:['do escritório e apoio','do escritório e apoio'] };
     const qt = (l, st) => l.filter(p=>p.setor===st).length;
     const linha = (n, st, txt) => `<div><b style="color:var(--ink);">${n}</b> ${nome[st][n===1?0:1]} ${txt}</div>`;
     const det = D.setores.map(st=> linha(qt(x.trab, st), st, 'trabalhando')).join('')
@@ -3105,7 +3153,7 @@ function abrirDash(iso){
         <input type="date" id="dash-dia" value="${iso}">
         <button type="button" class="nav" id="dash-prox" aria-label="Próximo dia">›</button>
         <button type="button" class="nav" id="dash-hoje">Hoje</button>
-        <select id="dash-setor"><option value="todos">Pista e caixas</option><option value="pista">Só pista</option><option value="caixas">Só caixas</option></select>
+        <select id="dash-setor"><option value="todos">Pista e caixas</option><option value="pista">Só pista</option><option value="caixas">Só caixas</option><option value="apoio">Escritório e apoio</option></select>
       </div>
       <button type="button" class="btn" id="dash-fechar">✕ Fechar</button></div>
     <div class="rel-tela-corpo" style="background:var(--bg);">${htmlDash(D)}</div>`;
@@ -3166,8 +3214,10 @@ document.addEventListener('click', ev=>{
 let rhPend = [], rhAvisado = false, rhRoster = [];
 const normNome = s => String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
 const naEscala = nome => state.employees.find(e=> normNome(e.nome)===normNome(nome));
-const setorDoCargo = c => /caixa/i.test(c||'') ? 'caixas' : 'pista';
-const cargoDaEscala = c => /caixa|frentista|pista|lavador|trocador/i.test(c||'');
+const RE_APOIO = /escrit|administr|assistente|auxiliar adm|limpeza|servi[cç]os gerais|zelador|faxin|troca|[oó]leo|lubrific|trocador|gerente|financeiro|recep/i;
+const setorDoCargo = c => /caixa/i.test(c||'') ? 'caixas' : RE_APOIO.test(c||'') ? 'apoio' : 'pista';
+const funcaoDoCargo = c => /limpeza|servi[cç]os gerais|zelador|faxin/i.test(c||'') ? 'Limpeza' : /troca|[oó]leo|lubrific|trocador/i.test(c||'') ? 'Troca de óleo' : /escrit|administr|assistente|financeiro|recep|gerente/i.test(c||'') ? 'Escritório' : 'Outro';
+const cargoDaEscala = c => /caixa|frentista|pista|lavador/i.test(c||'') || RE_APOIO.test(c||'');
 const dataBR = iso => iso ? iso.slice(8,10) + '/' + iso.slice(5,7) + '/' + iso.slice(0,4) : '';
 const periodoBR = p => p.ini === p.fim ? dataBR(p.ini) : dataBR(p.ini) + ' a ' + dataBR(p.fim);
 const ausenciaBR = p => (p.tipo==='atestado' ? 'atestado ' : 'férias ') + periodoBR(p);
@@ -3282,12 +3332,12 @@ function abrirRH(msg){
     if(p.tipo==='desligado') return `<div class="rh-item">${topo}
       ${ja ? `<div class="rh-acoes"><button class="btn btn-danger" data-rhrem="${esc(p.id)}">Remover da escala</button><button class="btn btn-light" data-rhign="${esc(p.id)}">Manter</button></div>`
            : `<div class="rh-acoes"><span style="font-size:12.5px;color:var(--ink-soft)">Não está na escala.</span><button class="btn btn-light" data-rhok="${esc(p.id)}">Ok</button></div>`}</div>`;
-    if(ja) return `<div class="rh-item">${topo}<div class="rh-acoes"><span style="font-size:12.5px;color:var(--ink-soft)">Já está na escala (${ja.setor==='caixas'?'Caixas':'Pista'}, ${esc(ja.turno)}).</span><button class="btn btn-light" data-rhok="${esc(p.id)}">Ok</button></div></div>`;
+    if(ja) return `<div class="rh-item">${topo}<div class="rh-acoes"><span style="font-size:12.5px;color:var(--ink-soft)">Já está na escala (${esc(SETORES[ja.setor] || ja.setor)}, ${esc(ja.turno)}).</span><button class="btn btn-light" data-rhok="${esc(p.id)}">Ok</button></div></div>`;
     const st = setorDoCargo(p.cargo);
     return `<div class="rh-item">${topo}
       ${cargoDaEscala(p.cargo) ? '' : '<div class="nv-msg" style="margin:6px 0 0;font-size:12.5px">Cargo fora da pista e do caixa: confira se entra na escala.</div>'}
       <div class="row2" style="margin-top:8px">
-        <div class="field"><label>Setor</label><select data-rhsetor="${esc(p.id)}"><option value="pista"${st==='pista'?' selected':''}>Pista</option><option value="caixas"${st==='caixas'?' selected':''}>Caixas</option></select></div>
+        <div class="field"><label>Setor</label><select data-rhsetor="${esc(p.id)}"><option value="pista"${st==='pista'?' selected':''}>Pista</option><option value="caixas"${st==='caixas'?' selected':''}>Caixas</option><option value="apoio"${st==='apoio'?' selected':''}>Escritório e apoio (5x2)</option></select></div>
         <div class="field"><label>Horário no 5x2</label><select data-rhturno="${esc(p.id)}">${TURNOS.map(t=>`<option${t==='06:00 às 14:00'?' selected':''}>${esc(t)}</option>`).join('')}</select></div>
       </div>
       ${(state.vagas||[]).length ? `<div class="field" style="margin-top:6px"><label>Usar uma vaga (já entra com horário, intervalo e turma)</label><select data-rhvaga="${esc(p.id)}"><option value="">Não usar vaga</option>${ordenarVagas(state.vagas).map(v=>`<option value="${esc(v.id)}"${v.setor===st && state.vagas.filter(x=>x.setor===st).length===1?' selected':''}>${esc(rotuloVaga(v))}</option>`).join('')}</select></div>` : ''}
@@ -3352,10 +3402,11 @@ document.addEventListener('click', async ev=>{
       }
       const setor = document.querySelector(`[data-rhsetor="${id}"]`).value, turno = document.querySelector(`[data-rhturno="${id}"]`).value;
       const nid = Math.max(0, ...state.employees.map(x=>x.id)) + 1;
-      state.employees.push({ id:nid, nome:normNome(p.nome), setor, turno, folgaFixa:false, feriasIni:'', feriasFim:'', domingo: grupoMenosUsado(setor, turno, nid), h12:null, intervalos:{}, rh: p.rh || '' });
+      state.employees.push({ id:nid, nome:normNome(p.nome), setor, turno, folgaFixa: setor==='apoio', feriasIni:'', feriasFim:'', domingo: grupoMenosUsado(setor, turno, nid), h12:null, intervalos:{}, rh: p.rh || '',
+        funcao: setor==='apoio' ? funcaoDoCargo(p.cargo) : '' });
       aplicarRosterRH();
       salvar(); render();
-      return resolverRH(id, 'feito', p.nome + ' entrou na escala (' + (setor==='caixas'?'Caixas':'Pista') + ', ' + turno + ').');
+      return resolverRH(id, 'feito', p.nome + ' entrou na escala (' + SETORES[setor] + ', ' + turno + ').');
     }
     if(b.dataset.rhrem){
       const e = naEscala(p.nome);
