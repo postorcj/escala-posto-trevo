@@ -1514,6 +1514,7 @@ function abrirModal(id){
     <div class="modal" role="dialog" aria-modal="true">
       <div class="modal-head"><h3>${e ? 'Editar funcionário' : 'Novo funcionário'}</h3><button type="button" id="m-fechar" aria-label="Fechar">×</button></div>
       <form id="m-form">
+        ${e ? '' : campoBuscaRH()}
         <div class="field"><label for="m-nome">Nome completo</label><input id="m-nome" required value="${e?esc(e.nome):''}"></div>
         <div class="row2">
           <div class="field"><label for="m-setor">Setor</label>
@@ -1583,6 +1584,10 @@ function abrirModal(id){
 function marcarSemIntervalo(){
   const c = document.getElementById('m-semint'); if(!c) return;
   const fb = document.getElementById('m-funcao-box'); if(fb) fb.hidden = document.getElementById('m-setor').value !== 'apoio';
+  const ap = document.getElementById('m-setor').value === 'apoio', real12 = state.modelo === '12x36' || state.modelo === '12x36-40';
+  const le = document.querySelector('label[for="m-ent"]'), ls = document.querySelector('label[for="m-sai"]');
+  if(le) le.textContent = 'Entrada' + (ap ? ' (5x2)' : real12 ? ' no 12x36' : '');
+  if(ls) ls.textContent = 'Saída' + (ap ? ' (5x2)' : real12 ? ' no 12x36' : '');
   const caixa = document.getElementById('m-setor').value === 'caixas' && modelo12();
   document.getElementById('m-semint-box').hidden = caixa; // caixa no 12x36 já trabalha sem intervalo
   ['m-int-ini','m-int-fim'].forEach(id=>{ const i = document.getElementById(id); i.disabled = c.checked && !caixa; if(i.disabled) i.value = ''; });
@@ -1635,6 +1640,12 @@ function salvarModal(ev){
   const selRH = document.getElementById('m-rh');
   const rhAntes = e0 ? (e0.rh || '') : '';
   if(selRH){ dados.rh = selRH.value; if(dados.rh !== rhAntes) ui.rhReaplicar = true; }
+  const busca = document.getElementById('m-rh-busca');
+  if(!ui.editId && busca && busca.value){
+    if(!selRH || !selRH.value) dados.rh = busca.value;
+    ui.rhReaplicar = true;
+  }
+  const pendEscolhido = !ui.editId && busca && busca.dataset.pend ? busca.dataset.pend : '';
   if(ui.editId){
     state.employees = state.employees.map(x=> x.id===id ? {...x, ...dados} : x);
   } else {
@@ -1651,6 +1662,8 @@ function salvarModal(ev){
   if(setor === 'apoio') delete manual[id]; // escritório e apoio não entram nas turmas do 12x36
   salvar(); fecharModal(); render();
   if(ui.rhReaplicar){ ui.rhReaplicar = false; aplicarFeriasRHAgora(true); }
+  // veio dos "Novos do RH": o aviso já foi resolvido
+  if(pendEscolhido){ api('rhResolver', { id: pendEscolhido, status: 'feito' }).then(()=>{ rhPend = rhPend.filter(x=> x.id !== pendEscolhido); const b = document.getElementById('btn-rh'); if(b){ b.hidden = !rhPend.length; document.getElementById('rh-n').textContent = rhPend.length; } }).catch(()=>{}); }
 }
 
 function excluir(){
@@ -1823,6 +1836,52 @@ document.addEventListener('change', ev=>{
     document.getElementById('v-int').hidden = v.setor === 'caixas';
   }
 });
+
+// ---------- buscar o funcionário no Painel do RH (cadastro novo) ----------
+// Lista quem está no RH e ainda não está na escala: os aprovados que chegaram em "Novos do RH" (com o cargo)
+// e todos os funcionários ativos que o RH manda junto com as férias.
+function candidatosRH(){
+  const ligados = new Set(state.employees.map(e=> e.rh).filter(x=> x && x !== '-'));
+  const out = [], vistos = new Set();
+  (typeof rhPend !== 'undefined' ? rhPend : []).filter(p=> p.tipo !== 'desligado').forEach(p=>{
+    if((p.rh && ligados.has(p.rh)) || naEscala(p.nome)) return;
+    out.push({ nome: normNome(p.nome), rh: p.rh || '', cargo: p.cargo || '', pend: p.id }); if(p.rh) vistos.add(p.rh);
+  });
+  (typeof rhRoster !== 'undefined' ? rhRoster : []).forEach(x=>{
+    if(vistos.has(x.rh) || ligados.has(x.rh) || naEscala(x.nome)) return;
+    out.push({ nome: normNome(x.nome), rh: x.rh, cargo: '', pend: '' });
+  });
+  return out.sort((a,b)=> a.nome.localeCompare(b.nome));
+}
+function campoBuscaRH(){
+  const l = candidatosRH();
+  if(!l.length) return `<div class="hint" style="font-size:12px;color:var(--ink-soft);">${nuvem.token ? 'Todos os funcionários do Painel do RH já estão na escala.' : 'Entre na nuvem para buscar o funcionário no Painel do RH.'}</div>`;
+  return `<div class="field" style="background:var(--primary-soft);border-radius:10px;padding:10px;">
+      <label for="m-busca-rh">🔎 Buscar no Painel do RH (${l.length} fora da escala)</label>
+      <input id="m-busca-rh" list="m-rh-lista" placeholder="Digite parte do nome…" autocomplete="off">
+      <datalist id="m-rh-lista">${l.map(c=>`<option value="${esc(c.nome)}">${c.cargo ? esc(c.cargo) : 'Funcionário do RH'}</option>`).join('')}</datalist>
+      <input type="hidden" id="m-rh-busca">
+      <div class="hint" id="m-busca-msg">Escolha o nome: ele vem preenchido e já fica ligado ao RH (férias e atestados entram sozinhos).</div>
+    </div>`;
+}
+function aplicarBuscaRH(valor){
+  const c = candidatosRH().find(x=> x.nome === normNome(valor));
+  const oculto = document.getElementById('m-rh-busca'), msg = document.getElementById('m-busca-msg');
+  if(!oculto) return;
+  if(!c){ oculto.value = ''; delete oculto.dataset.pend; return; }
+  oculto.value = c.rh; if(c.pend) oculto.dataset.pend = c.pend; else delete oculto.dataset.pend;
+  document.getElementById('m-nome').value = c.nome;
+  const sel = document.getElementById('m-rh'); if(sel && c.rh && [...sel.options].some(o=> o.value===c.rh)) sel.value = c.rh;
+  if(c.cargo){
+    const st = setorDoCargo(c.cargo);
+    document.getElementById('m-setor').value = st;
+    if(st === 'apoio'){ document.getElementById('m-funcao').value = funcaoDoCargo(c.cargo); document.getElementById('m-fixa').checked = true; }
+    marcarSemIntervalo();
+  }
+  if(msg) msg.innerHTML = `✓ <b>${esc(c.nome)}</b> ligado ao Painel do RH${c.cargo ? ' · ' + esc(c.cargo) + ' → setor ' + esc(SETORES[setorDoCargo(c.cargo)]) : ''}. Confira o setor e o horário e salve.`;
+}
+document.addEventListener('input', ev=>{ if(ev.target && ev.target.id==='m-busca-rh') aplicarBuscaRH(ev.target.value); });
+document.addEventListener('change', ev=>{ if(ev.target && ev.target.id==='m-busca-rh') aplicarBuscaRH(ev.target.value); });
 
 // ---------- exportar ----------
 // roda o cálculo de um setor na escala dele (escritório e apoio: sempre 5x2)
