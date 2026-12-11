@@ -249,6 +249,11 @@ tfoot .lbl{display:flex;align-items:center;justify-content:space-between;gap:6px
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
 .check{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;}
 .check input{width:16px;height:16px;accent-color:var(--primary);}
+.dias-fixos{display:flex;gap:6px;flex-wrap:wrap;}
+.dia-fixo input{position:absolute;opacity:0;pointer-events:none;}
+.dia-fixo span{display:inline-block;min-width:44px;text-align:center;padding:7px 8px;border-radius:9px;border:1px solid var(--rule);background:var(--field);font-weight:700;font-size:13px;cursor:pointer;color:var(--ink-soft);}
+.dia-fixo input:checked + span{background:var(--folga);color:var(--folga-ink);border-color:var(--folga-borda);}
+.dia-fixo input:focus-visible + span{outline:3px solid var(--gold);outline-offset:1px;}
 .vagas-n{background:var(--gold);color:var(--on-gold);border-radius:999px;padding:0 7px;margin-left:3px;font-size:12px;}
 .vagas-n:empty{display:none;}
 .vaga{border:1px solid var(--rule);border-left:5px solid var(--gold);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;background:var(--surface-2);}
@@ -639,6 +644,11 @@ const ehApoio = e => !!e && e.setor === 'apoio';
 function com5x2(fn){ const antes = SO5x2; SO5x2 = true; try{ return fn(); } finally{ SO5x2 = antes; } }
 const apoioNo12 = e => ehApoio(e) && !SO5x2 && (state.modelo === '12x36' || state.modelo === '12x36-40');
 const FUNCOES_APOIO = ['Escritório', 'Limpeza', 'Troca de óleo', 'Outro'];
+// Folgas fixas no 5x2 (0 = segunda ... 6 = domingo). 2 dias = sempre esses; 1 dia = esse + o app escolhe a outra.
+// Quem tinha só "folga fixa sábado e domingo" (folgaFixa) continua igual.
+const DIAS_CURTO = ['seg','ter','qua','qui','sex','sáb','dom'];
+function diasFixos(e){ return e && Array.isArray(e.folgasDias) && e.folgasDias.length ? e.folgasDias.slice(0, 2) : (e && e.folgaFixa ? [5, 6] : []); }
+function nomeFixos(e){ const d = diasFixos(e); return d.length ? 'Folga fixa ' + d.map(i=> DIAS_CURTO[i]).join('/') + (d.length === 1 ? ' + 1 dia' : '') : ''; }
 function modelo12(){ return !SO5x2 && (state.modelo === '12x36' || state.modelo === '12x36-40'); }
 function modelo40(){ return !SO5x2 && state.modelo === '12x36-40'; }
 function nomeModelo(m){ m = m || (SO5x2 ? '5x2' : state.modelo); return m === '12x36-40' ? '12x36 · 40h' : m === '12x36' ? '12x36 · 42h' : '5x2'; }
@@ -883,7 +893,7 @@ function fasesRodizio(){
   if(!rodizioAtivo() || modelo12()) return fases;
   const cp = cobridorPista(), fs = frentistaSabado();
   const buckets = {};
-  state.employees.filter(e=> e.setor==='pista' && !e.folgaFixa && !(cp && cp.id===e.id) && e.id!==fs).forEach(e=>{
+  state.employees.filter(e=> e.setor==='pista' && !diasFixos(e).length && !(cp && cp.id===e.id) && e.id!==fs).forEach(e=>{
     (buckets[periodo(e.turno)] = buckets[periodo(e.turno)] || []).push(e);
   });
   Object.values(buckets).forEach(lista=>{
@@ -1003,7 +1013,7 @@ function gerar(mes){
   const fsId = rv ? rv.frentistaSabado : null;
   const fases = fasesRodizio();
   const cobIds = [cobridor('pista'), cobridor('caixas')].filter(Boolean).map(e=>e.id).concat(rv ? rv.ids : []).concat(fsId ? [fsId] : []).concat(Object.keys(fases).map(Number));
-  const fixo = e => (cobIds.includes(e.id) || e.folgaFixa) ? 0 : 1;
+  const fixo = e => (cobIds.includes(e.id) || diasFixos(e).length) ? 0 : 1;
   const emps = state.employees.filter(e=> !SO5x2 || ehApoio(e)).sort((a,b)=>
     fixo(a)-fixo(b) || a.setor.localeCompare(b.setor) || periodo(a.turno).localeCompare(periodo(b.turno)) ||
     horaEntrada(a.turno)-horaEntrada(b.turno) || a.id-b.id);
@@ -1053,9 +1063,10 @@ function gerar(mes){
       } else if(e.folgaFixa && periodo(e.turno)==='noite' && cobSemDomingo){
         // titular da noite: nessa semana folga Sex e Sáb (o cobridor faz essas noites) e trabalha o domingo
         estados = ['T','T','T','T','F','F','T'];
-      } else if(e.folgaFixa){
-        par = [5,6];
+      } else if(diasFixos(e).length === 2){
+        par = diasFixos(e).slice().sort((a,b)=> a-b);
       } else {
+        const fixo1 = diasFixos(e).length === 1 ? diasFixos(e)[0] : null; // um dia fixo: a outra folga o app escolhe
         const folgaDomingo = e.domingo === grupoDomingo;
         let melhor = null, melhorNota = Infinity;
         const cobreSabado = e.id === fsId;
@@ -1065,9 +1076,10 @@ function gerar(mes){
         for(let tentativa=0; tentativa<2 && !melhor; tentativa++, exigirSeguidas=false)
         for(let i=0;i<7;i++) for(let j=i+1;j<7;j++){
           if(exigirSeguidas && j-i !== 1) continue;
+          if(fixo1 !== null && i !== fixo1 && j !== fixo1) continue;
           // quem faz o caixa no sábado à noite folga o domingo e mais um dia de segunda a sexta
           if(cobreSabado){ if(j!==6 || i===5) continue; }
-          else if(folgaDomingo ? j!==6 : j===6) continue;
+          else if(fixo1 !== 6 && (folgaDomingo ? j!==6 : j===6)) continue; // folga fixa no domingo: não entra no rodízio de domingos
           // não pode passar de 6 dias seguidos trabalhando
           let r = run[e.id], estoura = false;
           for(let d=0; d<7; d++){
@@ -1456,7 +1468,7 @@ function render(){
     }
     const c = conf[e.id];
     const tag = d12 ? `<span class="tag tag-${d12[e.id].turno==='dia'?'a':'noite'}">12x36 · ${d12[e.id].turno==='dia'?'dia':'noite'}</span><button type="button" class="tag tag-turma tag-turma-${d12[e.id].turma}" data-turma="${e.id}" title="Trocar para a turma ${d12[e.id].turma==='A'?'B':'A'} (dias ${diasDaTurma(d12[e.id].turma==='A'?'B':'A', ui.mes)}). Pede confirmação antes.">${esc(nomeTurma(d12[e.id].turma, ui.mes))} ⇄</button>` : (titularSabado(e) ? `<span class="tag tag-fixa">Folga qua e dom</span>`
-        : e.folgaFixa ? `<span class="tag tag-fixa">Folga fixa sáb/dom</span>`
+        : diasFixos(e).length ? `<span class="tag tag-fixa">${esc(nomeFixos(e))}</span>`
         : fasesTela[e.id] !== undefined ? `<span class="tag tag-${['a','b','c','a'][fasesTela[e.id]]}">Rodízio fase ${fasesTela[e.id]+1}</span>`
         : `<span class="tag tag-${(e.domingo||'a').toLowerCase()}">Dom. ${esc(e.domingo)}</span>`)
       + (atualCob && atualCob.id===e.id ? `<span class="tag tag-noite">Cobre noite sáb/dom</span>` : '')
@@ -1554,7 +1566,10 @@ function abrirModal(id){
         <div class="field" id="m-funcao-box"><label for="m-funcao">Função</label>
           <select id="m-funcao">${FUNCOES_APOIO.map(f=>`<option ${(e && e.funcao || 'Escritório')===f ? 'selected' : ''}>${f}</option>`).join('')}</select>
           <div class="hint">Escritório, limpeza e troca de óleo trabalham sempre no 5x2 (2 folgas por semana), mesmo com a pista e os caixas no 12x36.</div></div>
-        <label class="check"><input type="checkbox" id="m-fixa" ${(e ? e.folgaFixa : ui.setor==='apoio') ? 'checked' : ''}> Folga fixa no sábado e no domingo</label>
+        ${(()=>{ const df = e ? diasFixos(e) : (ui.setor==='apoio' ? [5,6] : []);
+          return `<div class="field" id="m-fixos-box"><label>Folgas fixas (marque 1 ou 2 dias)</label>
+            <div class="dias-fixos">${['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'].map((n,i)=>`<label class="dia-fixo"><input type="checkbox" class="m-dfixo" value="${i}" ${df.includes(i)?'checked':''}><span>${n}</span></label>`).join('')}</div>
+            <div class="hint"><b>2 dias</b>: folga sempre nesses dias (ex.: sáb e dom). <b>1 dia</b>: folga fixa nesse dia e o app escolhe a outra folga da semana, com um domingo de folga a cada 3 semanas. <b>Nenhum</b>: o app escolhe as duas.</div></div>`; })()}
         <div class="row2" ${modelo12() ? '' : 'hidden'}>
           <div class="field"><label for="m-12turno">No 12x36: turno</label>
             <select id="m-12turno">
@@ -1632,7 +1647,8 @@ function salvarModal(ev){
   if(!!iIni !== !!iFim){ alert('Informe o início e o fim do intervalo, ou deixe os dois em branco para o automático.'); return; }
   const intervalos = { ...((e0 && e0.intervalos) || {}) };
   if(iIni) intervalos[chaveModelo()] = { ini:iIni, fim:iFim }; else delete intervalos[chaveModelo()];
-  const folgaFixa = document.getElementById('m-fixa').checked;
+  const folgasDias = [...document.querySelectorAll('.m-dfixo:checked')].map(x=> Number(x.value)).sort((a,b)=> a-b).slice(0, 2);
+  const folgaFixa = folgasDias.join(',') === '5,6'; // usado pelas regras antigas (noite de fim de semana, revezamentos)
   let feriasIni = document.getElementById('m-fer-ini').value;
   let feriasFim = document.getElementById('m-fer-fim').value;
   if(feriasIni && !feriasFim) feriasFim = feriasIni;
@@ -1640,7 +1656,7 @@ function salvarModal(ev){
   if(feriasIni && feriasFim < feriasIni){ alert('A data de fim das férias está antes do início.'); return; }
   const id = ui.editId || (Math.max(0, ...state.employees.map(x=>x.id)) + 1);
   const domingo = document.getElementById('m-domingo').value || grupoMenosUsado(setor, turno, id);
-  const dados = { id, nome, setor, turno, folgaFixa, feriasIni, feriasFim, domingo, h12, intervalos, semIntervalo,
+  const dados = { id, nome, setor, turno, folgaFixa, folgasDias, feriasIni, feriasFim, domingo, h12, intervalos, semIntervalo,
                   funcao: setor === 'apoio' ? document.getElementById('m-funcao').value : '' };
   const selRH = document.getElementById('m-rh');
   const rhAntes = e0 ? (e0.rh || '') : '';
@@ -1668,10 +1684,10 @@ function salvarModal(ev){
   // mudou a regra das folgas (folga fixa, setor, grupo de domingo, turno ou turma): os dias trocados à mão
   // deixam de fazer sentido. Pergunta e limpa, para a escala se organizar de novo pela regra nova.
   if(e0){
-    const mudouRegra = e0.folgaFixa !== folgaFixa || e0.setor !== setor || (document.getElementById('m-domingo').value && e0.domingo !== domingo)
+    const mudouRegra = diasFixos(e0).join(',') !== folgasDias.join(',') || e0.setor !== setor || (document.getElementById('m-domingo').value && e0.domingo !== domingo)
       || (antes && ((tu12 && tu12 !== antes.turma) || (t12 && t12 !== antes.turno)));
     const aj = ajustesDe(id);
-    if(mudouRegra && aj.length && confirm(`${nome} tem ${aj.length} dia${aj.length>1?'s':''} trocado${aj.length>1?'s':''} à mão a partir de ${nomeMes(ui.mes)}.\n\nApagar esses ajustes para a escala se organizar pela regra nova${folgaFixa && !e0.folgaFixa ? ' (folga fixa no sábado e no domingo)' : ''}?`))
+    if(mudouRegra && aj.length && confirm(`${nome} tem ${aj.length} dia${aj.length>1?'s':''} trocado${aj.length>1?'s':''} à mão a partir de ${nomeMes(ui.mes)}.\n\nApagar esses ajustes para a escala se organizar pela regra nova${folgasDias.length ? ' (' + nomeFixos({ folgasDias }).toLowerCase() + ')' : ''}?`))
       aj.forEach(k=> delete state.overrides[k]);
   }
   salvar(); fecharModal(); render();
@@ -1901,7 +1917,7 @@ function aplicarBuscaRH(valor){
   if(c.cargo){
     const st = setorDoCargo(c.cargo);
     document.getElementById('m-setor').value = st;
-    if(st === 'apoio'){ document.getElementById('m-funcao').value = funcaoDoCargo(c.cargo); document.getElementById('m-fixa').checked = true; }
+    if(st === 'apoio'){ document.getElementById('m-funcao').value = funcaoDoCargo(c.cargo); document.querySelectorAll('.m-dfixo').forEach(x=>{ x.checked = x.value==='5' || x.value==='6'; }); }
     marcarSemIntervalo();
   }
   if(msg) msg.innerHTML = `✓ <b>${esc(c.nome)}</b> ligado ao Painel do RH${c.cargo ? ' · ' + esc(c.cargo) + ' → setor ' + esc(SETORES[setorDoCargo(c.cargo)]) : ''}. Confira o setor e o horário e salve.`;
@@ -1928,7 +1944,7 @@ function exportarExcel(){
       const c = conferir(e, g);
       const itx = intervaloDe(e, d12x, autoX);
       linhas.push([horarioDe(e, d12x), itx ? (itx.indenizado ? itx.texto : itx.ini + ' às ' + itx.fim) : '-', e.nome,
-        d12x ? (d12x[e.id].turno==='dia' ? 'Dia' : 'Noite') + ' turma ' + d12x[e.id].turma : e.folgaFixa ? 'Folga fixa' : e.domingo,
+        d12x ? (d12x[e.id].turno==='dia' ? 'Dia' : 'Noite') + ' turma ' + d12x[e.id].turma : diasFixos(e).length ? nomeFixos(e) : e.domingo,
         ...dias.map(t=>{ const s = valor(g, e.id, t); return s==='V' ? 'FÉRIAS' : s==='A' ? 'ATESTADO' : letraDia(s); }), c.domF]);
     });
     linhas.push([]);
@@ -2054,7 +2070,7 @@ function exportarPdf(meses, setores){
         const rvp = setor==='caixas' ? revez() : null;
         const extra = d12p ? ' · ' + (d12p[e.id].turno==='dia' ? 'dia' : 'noite') + ' · ' + nomeTurma(d12p[e.id].turma, mes)
           : titularSabado(e) ? ' · folga qua e dom'
-          : e.folgaFixa ? ' · folga fixa sáb/dom'
+          : diasFixos(e).length ? ' · ' + nomeFixos(e).toLowerCase()
           : (cob && cob.id===e.id) ? ' · cobre noite sáb/dom'
           : (rvp && rvp.ids.includes(e.id)) ? ' · turma ' + (rvp.t1.dia===e.id||rvp.t1.noite===e.id ? '1' : '2') + ' fim de semana'
           : fasesRodizio()[e.id] !== undefined ? ' · rodízio fase ' + (fasesRodizio()[e.id]+1)
@@ -2256,6 +2272,9 @@ document.addEventListener('change', ev=>{
     return;
   }
   if(el.id==='f-modo'){ state.modoPista = el.value; salvar(); render(); return; }
+  if(el.classList && el.classList.contains('m-dfixo') && el.checked && document.querySelectorAll('.m-dfixo:checked').length > 2){
+    el.checked = false; alert('No 5x2 são 2 folgas por semana: marque no máximo 2 dias fixos.'); return;
+  }
   if(el.id==='m-semint' || el.id==='m-setor') marcarSemIntervalo();
   if(el.id==='m-semint') return;
   if(el.id==='m-ent' || el.id==='m-setor' || el.id==='m-12turno') { completarSaida12(); return; }
@@ -2518,11 +2537,11 @@ function descreverDia(e, s, t, d12, it){
   return { s, txt:'Trabalha', h:e.turno, i:int };
 }
 function infoEscala(e, d12, mes){
-  if(ehApoio(e)) return (e.funcao || 'Apoio') + ' · escala 5x2' + (e.folgaFixa ? ' · folga sábado e domingo' : '');
+  if(ehApoio(e)) return (e.funcao || 'Apoio') + ' · escala 5x2' + (diasFixos(e).length ? ' · ' + nomeFixos(e).toLowerCase() : '');
   if(d12) return (d12[e.id].turno==='dia' ? 'Plantão do dia' : 'Plantão da noite') + ' · ' + nomeTurma(d12[e.id].turma, mes);
   const f = fasesRodizio()[e.id];
   if(f !== undefined) return 'Rodízio de folgas · fase ' + (f+1);
-  if(e.folgaFixa) return 'Folga fixa sábado e domingo';
+  if(diasFixos(e).length) return nomeFixos(e);
   return 'Domingo de folga · grupo ' + (e.domingo || '');
 }
 function montarPublicacao(mes){
