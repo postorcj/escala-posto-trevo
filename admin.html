@@ -262,6 +262,8 @@ tfoot .lbl{display:flex;align-items:center;justify-content:space-between;gap:6px
 .horas-box .det{grid-column:1 / -1;font-size:12px;color:var(--ink-soft);}
 .horas-box .det.alerta{color:var(--low);font-weight:600;}
 @media (max-width:520px){ .horas-box{grid-template-columns:1fr 1fr;} }
+.cel.antes{background:repeating-linear-gradient(135deg,var(--surface-2) 0 4px,transparent 4px 8px);color:var(--ink-soft);border-color:var(--rule);cursor:not-allowed;opacity:.7;}
+td.antes{color:var(--ink-soft);}
 .vagas-n{background:var(--gold);color:var(--on-gold);border-radius:999px;padding:0 7px;margin-left:3px;font-size:12px;}
 .vagas-n:empty{display:none;}
 .vaga{border:1px solid var(--rule);border-left:5px solid var(--gold);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;background:var(--surface-2);}
@@ -655,6 +657,10 @@ const FUNCOES_APOIO = ['Escritório', 'Limpeza', 'Troca de óleo', 'Outro'];
 // Folgas fixas no 5x2 (0 = segunda ... 6 = domingo). 2 dias = sempre esses; 1 dia = esse + o app escolhe a outra.
 // Quem tinha só "folga fixa sábado e domingo" (folgaFixa) continua igual.
 const DIAS_CURTO = ['seg','ter','qua','qui','sex','sáb','dom'];
+// Data em que a escala começa a valer: antes dela os dias ficam bloqueados e a equipe não vê
+const INICIO_PADRAO = '2026-12-15';
+function inicioT(){ return state.inicioEscala ? fromIso(state.inicioEscala) : -Infinity; }
+const antesInicio = t => t < inicioT();
 function diasFixos(e){ return e && Array.isArray(e.folgasDias) && e.folgasDias.length ? e.folgasDias.slice(0, 2) : (e && e.folgaFixa ? [5, 6] : []); }
 function nomeFixos(e){ const d = diasFixos(e); return d.length ? 'Folga fixa ' + d.map(i=> DIAS_CURTO[i]).join('/') + (d.length === 1 ? ' + 1 dia' : '') : ''; }
 function modelo12(){ return !SO5x2 && (state.modelo === '12x36' || state.modelo === '12x36-40'); }
@@ -960,6 +966,7 @@ function aplicarPadroes(){
   // o posto passou a usar a 12x36: abre nela e esconde a 5x2 (dá pra mostrar de novo no painel do 12x36)
   if(state.ocultar5x2 === undefined){ state.ocultar5x2 = true; state.modelo = '12x36'; }
   if(state.ocultar5x2 && !modelo12()) state.modelo = '12x36';
+  if(state.inicioEscala === undefined) state.inicioEscala = INICIO_PADRAO;
   // Horários salvos à mão NUNCA são alterados sozinhos pelo app (o ajuste automático antigo de 13h → 12h foi retirado)
   state.mig42h12 = true;
 }
@@ -1128,14 +1135,16 @@ function valor(g, id, t){
 function conferir(e, g){
   if(apoioNo12(e)) return com5x2(()=> conferir(e, g));
   const avisos = [];
+  const ini = inicioT();
   for(let ws = g.firstMon; ws <= g.lastSun; ws += 7*DAY){
+    if(ws < ini) continue; // semanas antes do início da escala não contam
     let f=0, v=0;
     for(let d=0; d<7; d++){ const s = valor(g, e.id, ws+d*DAY); if(s==='F') f++; if(AUS(s)) v++; }
     if(v===0 && f<2) avisos.push(`Semana de ${ddmm(ws)}: ${f} folga${f===1?'':'s'} (mínimo 2)`);
   }
   let run = 0, marcou = false;
   for(let t = g.inicio; t <= g.lastSun; t += DAY){
-    run = trabalha(valor(g, e.id, t)) ? run+1 : 0;
+    run = t >= ini && trabalha(valor(g, e.id, t)) ? run+1 : 0;
     if(run===7 && t>=g.firstMon && !marcou){ avisos.push(`Mais de 6 dias seguidos de trabalho (até ${ddmm(t)})`); marcou = true; }
   }
   // no 5x2 a jornada diária normal vai até 8h (+2h extras); acima disso a semana passa do limite
@@ -1159,20 +1168,20 @@ function conferir(e, g){
     if(trab > limite + 1) avisos.push(`${hm(trab)} trabalhadas no plantão (${h}); ${modelo40() ? 'passa do previsto na escala de 40h (aumente o intervalo)' : 'o 12x36 é de 12h'}`);
   }
   let domF = 0, domTotal = 0, domV = 0;
-  for(let t = g.first; t <= g.last; t += DAY){
+  for(let t = Math.max(g.first, ini); t <= g.last; t += DAY){
     if(dow(t)!==0) continue;
     domTotal++;
     const s = valor(g, e.id, t);
     if(s==='F') domF++;
     if(AUS(s)) domV++;
   }
-  if(domF===0 && domV<domTotal) avisos.push('Nenhuma folga em domingo no mês');
+  if(domTotal && domF===0 && domV<domTotal) avisos.push('Nenhuma folga em domingo no mês');
   let seq = 0, marcou3 = false;
   // no rodízio de 4 semanas o domingo cai uma vez por mês: não se aplica o aviso de 3 domingos seguidos
   const noRodizio = fasesRodizio()[e.id] !== undefined;
   if(!noRodizio)
   for(let t = g.inicio + mod(7 - dow(g.inicio), 7)*DAY; t <= g.lastSun; t += 7*DAY){
-    seq = trabalha(valor(g, e.id, t)) ? seq+1 : 0;
+    seq = t >= ini && trabalha(valor(g, e.id, t)) ? seq+1 : 0;
     if(seq===3 && t>=g.firstMon && !marcou3){ avisos.push(`3 domingos seguidos trabalhando (até ${ddmm(t)}); a regra do comércio pede folga no domingo a cada 3 semanas`); marcou3 = true; }
   }
   return { avisos, domF };
@@ -1420,7 +1429,7 @@ function render(){
   periodosSetor.forEach(p=>{
     cobertura[p] = dias.map(t=> contarNoPeriodo(doSetor, g, p, t));
     const min = minimo(ui.setor, p);
-    cobertura[p].forEach((n,i)=>{ if(n < min) diasBaixos.add(p + '|' + i); });
+    cobertura[p].forEach((n,i)=>{ if(n < min && !antesInicio(dias[i])) diasBaixos.add(p + '|' + i); });
   });
 
   // resumo
@@ -1430,6 +1439,7 @@ function render(){
     <span class="pill ${comAviso.length?'bad':'ok'}"><b>${comAviso.length}</b> com regra descumprida</span>
     <span class="pill ${diasBaixos.size?'bad':'ok'}"><b>${diasBaixos.size}</b> turno-dia abaixo do mínimo</span>
     <span class="pill"><b>${totalFer}</b> com férias no mês</span>
+    ${state.inicioEscala && dias.some(antesInicio) ? `<span class="pill" title="Os dias antes desta data ficam bloqueados e a equipe não vê. Para mudar: Nuvem → Publicar escala.">Escala começa em <b>${esc(dataBR(state.inicioEscala))}</b></span>` : ''}
     ${(state.vagas||[]).length ? `<button type="button" class="pill" id="pill-vagas" style="cursor:pointer;border-color:var(--gold);background:var(--amber-soft);"><b>${state.vagas.length}</b> vaga${state.vagas.length>1?'s':''} em aberto</button>` : ''}`;
   const vn = document.getElementById('vagas-n'); if(vn) vn.textContent = (state.vagas||[]).length || '';
 
@@ -1439,7 +1449,7 @@ function render(){
   comAviso.forEach(e=> itens.push(`<li><b>${esc(e.nome)}</b>: ${conf[e.id].avisos.map(esc).join('; ')}</li>`));
   periodosSetor.forEach(p=>{
     const min = minimo(ui.setor, p);
-    const baixos = dias.filter((t,i)=> cobertura[p][i] < min);
+    const baixos = dias.filter((t,i)=> cobertura[p][i] < min && !antesInicio(t));
     if(baixos.length) itens.push(`<li><b>${NOME_PERIODO[p]}</b> abaixo do mínimo de ${min}: ${baixos.map(ddmm).join(', ')}</li>`);
   });
   const notasRH = avisosRH(doSetor);
@@ -1497,7 +1507,9 @@ function render(){
       const tip = d12
         ? `${ddmm(t)}: ${s==='D'?'plantão do dia, '+horarioDe(e, d12):s==='N'?'plantão da noite, '+horarioDe(e, d12):s==='F'?'folga':'férias'}${ov?' (ajustado à mão)':''}`
         : `${ddmm(t)}: ${s==='T'?'trabalha no turno dele':s==='N'?'noite, '+noite:s==='D'?'plantão do domingo, 07:00 às 19:00':s==='C'?'cobre o caixa à noite, 22:00 às 06:00':s==='F'?'folga':'férias'}${ov?' (ajustado à mão)':''}`;
-      html += `<td class="c ${diaCls(t)}"><button class="cel ${s}${ov?' ov':''}" data-cel="${k}" title="${tip}" ${AUS(s)?'disabled':''}>${txt}</button></td>`;
+      html += antesInicio(t)
+        ? `<td class="c ${diaCls(t)} antes"><button class="cel antes" disabled title="${ddmm(t)}: antes do início da escala (${esc(dataBR(state.inicioEscala))}). A equipe não vê este dia.">·</button></td>`
+        : `<td class="c ${diaCls(t)}"><button class="cel ${s}${ov?' ov':''}" data-cel="${k}" title="${tip}" ${AUS(s)?'disabled':''}>${txt}</button></td>`;
     });
     html += `<td class="domf ${c.domF===0?'zero':''}">${c.domF}</td></tr>`;
   });
@@ -1505,7 +1517,7 @@ function render(){
   periodosSetor.forEach(p=>{
     const min = minimo(ui.setor, p);
     html += `<tr><td class="nome"><div class="lbl"><span>Trabalhando · ${NOME_PERIODO[p]}</span><label>mín.<input type="number" min="0" class="min" id="min-${ui.setor}-${p}" data-min="${p}" value="${min}"></label></div></td>`;
-    cobertura[p].forEach((n,i)=>{ html += `<td class="c ${diaCls(dias[i])} ${n<min?'low':''}">${n}</td>`; });
+    cobertura[p].forEach((n,i)=>{ html += antesInicio(dias[i]) ? `<td class="c ${diaCls(dias[i])} antes">–</td>` : `<td class="c ${diaCls(dias[i])} ${n<min?'low':''}">${n}</td>`; });
     html += `<td></td></tr>`;
   });
   html += `</tfoot></table>`;
@@ -1995,7 +2007,7 @@ function exportarExcel(){
       const itx = intervaloDe(e, d12x, autoX);
       linhas.push([horarioDe(e, d12x), itx ? (itx.indenizado ? itx.texto : itx.ini + ' às ' + itx.fim) : '-', e.nome,
         d12x ? (d12x[e.id].turno==='dia' ? 'Dia' : 'Noite') + ' turma ' + d12x[e.id].turma : diasFixos(e).length ? nomeFixos(e) : e.domingo,
-        ...dias.map(t=>{ const s = valor(g, e.id, t); return s==='V' ? 'FÉRIAS' : s==='A' ? 'ATESTADO' : letraDia(s); }), c.domF]);
+        ...dias.map(t=>{ if(antesInicio(t)) return '—'; const s = valor(g, e.id, t); return s==='V' ? 'FÉRIAS' : s==='A' ? 'ATESTADO' : letraDia(s); }), c.domF]);
     });
     linhas.push([]);
     periodosCobertura(lista).forEach(p=>{
@@ -2128,7 +2140,7 @@ function exportarPdf(meses, setores){
         const hr = partesTurno(horarioDe(e, d12p));
         const itp = intervaloDe(e, d12p, autoPdf);
         const intTxt = itp ? (itp.indenizado ? (itp.semIntervalo ? '\nSem intervalo\n(indenizado)' : '\nInt. indenizado') : '\nInt. ' + itp.ini + '-' + itp.fim) : '';
-        body.push([e.nome + '\n' + extra.replace(/^ · /, ''), hr[0] + ' às ' + hr[1] + intTxt, ...dias.map(t=>{ const s = valor(g, e.id, t); return { content: letraDia(s), codigo: AUS(s) ? letraDia(s) : s }; }), String(conferir(e, g).domF)]);
+        body.push([e.nome + '\n' + extra.replace(/^ · /, ''), hr[0] + ' às ' + hr[1] + intTxt, ...dias.map(t=>{ if(antesInicio(t)) return { content: '–', codigo: '-' }; const s = valor(g, e.id, t); return { content: letraDia(s), codigo: AUS(s) ? letraDia(s) : s }; }), String(conferir(e, g).domF)]);
         meta.push({ tipo:'func', n: meta.filter(x=>x.tipo==='func').length });
       });
       periodosCobertura(lista).forEach(p=>{
@@ -2608,7 +2620,7 @@ function montarPublicacao(mes){
   state.employees.forEach(e=>{
     const it = intervaloDe(e, d12, autoI);
     const dias = [];
-    for(let t = g.first; t <= g.last; t += DAY){
+    for(let t = Math.max(g.first, inicioT()); t <= g.last; t += DAY){ // a equipe só vê a partir do início da escala
       const d = descreverDia(e, valor(g, e.id, t), t, d12, it);
       if(g0 && AUS(d.s) && (emFeriasRH(e, t) || emAtestadoRH(e, t)) && !emFeriasManual(e, t)){
         const o = descreverDia(e, valor(g0, e.id, t), t, d12, it);
@@ -2616,6 +2628,7 @@ function montarPublicacao(mes){
       }
       dias.push({ d: new Date(t).getUTCDate(), w: dow(t), ...d });
     }
+    if(!dias.length) return; // mês inteiro antes do início da escala
     lista.push({
       id: e.id, nome: e.nome, setor: e.setor, mes, modelo: ehApoio(e) ? '5x2' : nomeModelo(), funcao: e.funcao || '',
       horario: horarioDe(e, d12), intervalo: it ? (it.indenizado ? it.texto : it.ini + ' às ' + it.fim) : '',
@@ -2639,6 +2652,8 @@ async function abrirPublicar(){
   modalNuvem(`
     <form id="nv-pub-form" style="display:flex;flex-direction:column;gap:12px;padding:0;">
       <div class="nv-msg">Publique a partir de um mês e o app já deixa os <b>12 meses seguintes</b> publicados. A equipe vê só <b>o mês atual e o próximo</b>; na virada do mês, o seguinte aparece sozinho. Se mudar algo na escala (novo colaborador, troca de turma), publique de novo: os meses são substituídos pela versão nova. Escala publicada: <b>${nomeModelo()}</b>.</div>
+      <div class="field"><label for="nv-inicio">A escala começa a valer em</label><input type="date" id="nv-inicio" value="${esc(state.inicioEscala || '')}">
+        <div class="hint">A equipe só vê os dias a partir desta data. Os dias anteriores ficam bloqueados na escala. Em branco = vale o mês inteiro.</div></div>
       <div class="row2">
         <div class="field"><label for="nv-de">A partir do mês</label><input type="month" id="nv-de" required value="${ui.mes}"></div>
         <div class="field"><label for="nv-qtd">Quantos meses</label><select id="nv-qtd">${opcoesQtd}</select></div>
@@ -2675,7 +2690,8 @@ async function publicarMeses(ev){
   const modelo = nomeModelo();
   try{
     aviso.className = 'nv-msg'; aviso.textContent = 'Publicando ' + meses.length + ' mes' + (meses.length>1?'es':'') + '…';
-    const lote = meses.map(m => ({ mes: m, colaboradores: montarPublicacao(m) }));
+    const lote = meses.map(m => ({ mes: m, colaboradores: montarPublicacao(m) })).filter(x=> x.colaboradores.length);
+    if(!lote.length) throw new Error('Os meses escolhidos são todos antes do início da escala (' + dataBR(state.inicioEscala) + ').');
     let r = await api('publicarLote', { modelo, meses: lote });
     if(!r.ok && /desconhecida/i.test(r.erro || '')){
       // servidor ainda na versão antiga: publica um mês por vez
@@ -2693,7 +2709,8 @@ async function publicarMeses(ev){
     a2.textContent = 'Publicado de ' + nomeMes(meses[0]) + ' a ' + nomeMes(meses[meses.length-1]) + '. A equipe vê o mês atual e o seguinte.';
   }catch(e){ aviso.className = 'nv-msg erro'; aviso.textContent = e.message; }
 }
-document.addEventListener('change', ev=>{ if(ev.target && (ev.target.id==='nv-de' || ev.target.id==='nv-qtd')) resumoPublicar(); });
+document.addEventListener('change', ev=>{ if(ev.target && (ev.target.id==='nv-de' || ev.target.id==='nv-qtd')) resumoPublicar();
+  if(ev.target && ev.target.id==='nv-inicio'){ state.inicioEscala = ev.target.value || ''; salvar(); render(); } });
 document.addEventListener('input', ev=>{ if(ev.target && ev.target.id==='nv-de') resumoPublicar(); });
 
 // ---------- senhas dos colaboradores ----------
