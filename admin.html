@@ -1119,10 +1119,15 @@ function conferir(e, g){
     if(run===7 && t>=g.firstMon && !marcou){ avisos.push(`Mais de 6 dias seguidos de trabalho (até ${ddmm(t)})`); marcou = true; }
   }
   // no 5x2 a jornada diária normal vai até 8h (+2h extras); acima disso a semana passa do limite
+  // conta as horas TRABALHADAS (tempo no posto menos o intervalo): ex. 07:00 às 17:24 com 2h de intervalo = 8h24 por dia = 42h na semana
   if(!modelo12()){
     const [ent, sai] = partesTurno(e.turno);
-    const dur = mod(minutos(sai) - minutos(ent), 1440) / 60;
-    if(dur > 10) avisos.push(`Turno de ${String(dur).replace('.', ',')}h no 5x2 (${e.turno}): passa de 10h por dia e de 42h na semana`);
+    const it = intervaloDe(e);
+    const pausa = it && !it.indenizado ? mod(minutos(it.fim) - minutos(it.ini), 1440) : 0;
+    const trab = (mod(minutos(sai) - minutos(ent), 1440) || 1440) - pausa;
+    const hm = m => Math.floor(m/60) + 'h' + (m%60 ? String(m%60).padStart(2,'0') : '');
+    if(trab > 600) avisos.push(`${hm(trab)} trabalhadas por dia no 5x2 (${e.turno}${pausa ? ', intervalo de ' + hm(pausa) : ''}): passa de 10h por dia`);
+    else if(trab * 5 > 42 * 60) avisos.push(`${hm(trab)} trabalhadas por dia no 5x2 (${e.turno}${pausa ? ', intervalo de ' + hm(pausa) : ''}): ${hm(trab * 5)} na semana, passa de 42h`);
   }
   avisosIntervalo(e).forEach(a=> avisos.push(a));
   if(modelo12()){
