@@ -262,7 +262,7 @@ tfoot .lbl{display:flex;align-items:center;justify-content:space-between;gap:6px
 .horas-box .det{grid-column:1 / -1;font-size:12px;color:var(--ink-soft);}
 .horas-box .det.alerta{color:var(--low);font-weight:600;}
 @media (max-width:520px){ .horas-box{grid-template-columns:1fr 1fr;} }
-.cel.antes{background:repeating-linear-gradient(135deg,var(--surface-2) 0 4px,transparent 4px 8px);color:var(--ink-soft);border-color:var(--rule);cursor:not-allowed;opacity:.7;}
+.cel.antes{background:var(--surface-2);color:var(--ink-soft);border-color:var(--rule);cursor:not-allowed;font-size:11px;line-height:1;padding:0;filter:grayscale(.3);opacity:.85;}
 td.antes{color:var(--ink-soft);}
 .vagas-n{background:var(--gold);color:var(--on-gold);border-radius:999px;padding:0 7px;margin-left:3px;font-size:12px;}
 .vagas-n:empty{display:none;}
@@ -1508,7 +1508,7 @@ function render(){
         ? `${ddmm(t)}: ${s==='D'?'plantão do dia, '+horarioDe(e, d12):s==='N'?'plantão da noite, '+horarioDe(e, d12):s==='F'?'folga':'férias'}${ov?' (ajustado à mão)':''}`
         : `${ddmm(t)}: ${s==='T'?'trabalha no turno dele':s==='N'?'noite, '+noite:s==='D'?'plantão do domingo, 07:00 às 19:00':s==='C'?'cobre o caixa à noite, 22:00 às 06:00':s==='F'?'folga':'férias'}${ov?' (ajustado à mão)':''}`;
       html += antesInicio(t)
-        ? `<td class="c ${diaCls(t)} antes"><button class="cel antes" disabled title="${ddmm(t)}: antes do início da escala (${esc(dataBR(state.inicioEscala))}). A equipe não vê este dia.">·</button></td>`
+        ? `<td class="c ${diaCls(t)} antes"><button class="cel antes" disabled title="${ddmm(t)}: antes do início da escala (${esc(dataBR(state.inicioEscala))}). A equipe não vê este dia." aria-label="${ddmm(t)}: bloqueado">🔒</button></td>`
         : `<td class="c ${diaCls(t)}"><button class="cel ${s}${ov?' ov':''}" data-cel="${k}" title="${tip}" ${AUS(s)?'disabled':''}>${txt}</button></td>`;
     });
     html += `<td class="domf ${c.domF===0?'zero':''}">${c.domF}</td></tr>`;
