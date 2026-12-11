@@ -254,6 +254,14 @@ tfoot .lbl{display:flex;align-items:center;justify-content:space-between;gap:6px
 .dia-fixo span{display:inline-block;min-width:44px;text-align:center;padding:7px 8px;border-radius:9px;border:1px solid var(--rule);background:var(--field);font-weight:700;font-size:13px;cursor:pointer;color:var(--ink-soft);}
 .dia-fixo input:checked + span{background:var(--folga);color:var(--folga-ink);border-color:var(--folga-borda);}
 .dia-fixo input:focus-visible + span{outline:3px solid var(--gold);outline-offset:1px;}
+.horas-box{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;background:var(--primary-soft);border:1px solid var(--ok-borda);border-radius:12px;padding:10px;}
+.horas-box:empty{display:none;}
+.horas-box div{display:flex;flex-direction:column;gap:1px;}
+.horas-box small{font-size:11px;color:var(--ink-soft);font-weight:600;text-transform:uppercase;letter-spacing:.03em;}
+.horas-box b{font-family:var(--disp);font-size:20px;color:var(--heading);font-variant-numeric:tabular-nums;line-height:1.1;}
+.horas-box .det{grid-column:1 / -1;font-size:12px;color:var(--ink-soft);}
+.horas-box .det.alerta{color:var(--low);font-weight:600;}
+@media (max-width:520px){ .horas-box{grid-template-columns:1fr 1fr;} }
 .vagas-n{background:var(--gold);color:var(--on-gold);border-radius:999px;padding:0 7px;margin-left:3px;font-size:12px;}
 .vagas-n:empty{display:none;}
 .vaga{border:1px solid var(--rule);border-left:5px solid var(--gold);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;background:var(--surface-2);}
@@ -1547,6 +1555,7 @@ function abrirModal(id){
           <div class="field"><label for="m-int-ini">Intervalo: início</label><input type="time" id="m-int-ini" value="${intManual ? esc(intManual.ini) : ''}"></div>
           <div class="field"><label for="m-int-fim">Intervalo: fim</label><input type="time" id="m-int-fim" value="${intManual ? esc(intManual.fim) : ''}"></div>
         </div>
+        <div class="horas-box" id="m-horas" aria-live="polite"></div>
         <label class="check" id="m-semint-box"><input type="checkbox" id="m-semint" ${e && e.semIntervalo ? 'checked' : ''}> Sem intervalo (indenizado): trabalha as horas corridas</label>
         <div class="hint" style="font-size:11.5px;color:var(--ink-soft);margin-top:-6px;line-height:1.45;">
           ${modelo12() && cfg12().intervaloIndenizado ? 'No 12x36 o intervalo está marcado como indenizado (painel do 12x36).'
@@ -1598,6 +1607,7 @@ function abrirModal(id){
   </div>`;
   document.getElementById('m-setor').value = e ? e.setor : ui.setor;
   marcarSemIntervalo();
+  atualizarHoras();
   document.getElementById('m-nome').focus();
 }
 // "Sem intervalo" marcado: os campos do intervalo ficam bloqueados (não há o que preencher)
@@ -1611,6 +1621,46 @@ function marcarSemIntervalo(){
   const caixa = document.getElementById('m-setor').value === 'caixas' && modelo12();
   document.getElementById('m-semint-box').hidden = caixa; // caixa no 12x36 já trabalha sem intervalo
   ['m-int-ini','m-int-fim'].forEach(id=>{ const i = document.getElementById(id); i.disabled = c.checked && !caixa; if(i.disabled) i.value = ''; });
+}
+// Horas que o funcionário cumpre, com o que está digitado no cadastro (atualiza enquanto digita)
+const fmtH = m => { m = Math.round(m); return Math.floor(m/60) + 'h' + (m%60 ? String(m%60).padStart(2,'0') : ''); };
+function atualizarHoras(){
+  const box = document.getElementById('m-horas'); if(!box) return;
+  const setor = document.getElementById('m-setor').value;
+  const calc = ()=>{
+    const ent = document.getElementById('m-ent').value.slice(0,5), sai = document.getElementById('m-sai').value.slice(0,5);
+    if(!ent || !sai) return '';
+    const span = mod(minutos(sai) - minutos(ent), 1440) || 1440;
+    const e = ui.editId ? state.employees.find(x=> x.id===ui.editId) : null;
+    const semInt = document.getElementById('m-semint').checked || (modelo12() && semIntervalo12(setor));
+    const iIni = document.getElementById('m-int-ini').value.slice(0,5), iFim = document.getElementById('m-int-fim').value.slice(0,5);
+    let pausa = 0, origem = '';
+    if(!semInt){
+      if(iIni && iFim){ pausa = mod(minutos(iFim) - minutos(iIni), 1440); origem = 'intervalo ' + iIni + ' às ' + iFim; }
+      else {
+        // em branco: o intervalo automático
+        const it = e && e.setor === setor ? intervaloDe(e) : null;
+        pausa = it && !it.indenizado ? mod(minutos(it.fim) - minutos(it.ini), 1440) : modelo40() ? intervalo40(setor) : modelo12() ? intervalo12Min() : duracaoIntervalo(span);
+        origem = 'intervalo automático de ' + fmtH(pausa);
+      }
+    } else origem = 'sem intervalo';
+    const trab = span - pausa, porSemana = modelo12() ? trab * 3.5 : trab * 5;
+    // dias de trabalho no mês aberto (conta folgas, férias e ajustes à mão)
+    let mesTxt = '—', dias = 0;
+    if(e){
+      const g = gerar(ui.mes);
+      for(let t = g.first; t <= g.last; t += DAY) if(trabalha(valor(g, e.id, t))) dias++;
+      mesTxt = fmtH(dias * trab);
+    }
+    const limite = modelo12() ? (modelo40() ? 40 * 60 : 42 * 60) : 42 * 60;
+    const alerta = porSemana > limite + 1 ? `⚠ passa de ${limite/60}h por semana` : trab > (modelo12() ? 720 : 600) ? '⚠ muitas horas por dia' : '';
+    return `<div><small>No posto</small><b>${fmtH(span)}</b></div>
+      <div><small>Trabalhadas/dia</small><b>${fmtH(trab)}</b></div>
+      <div><small>${modelo12() ? 'Média/semana' : 'Por semana'}</small><b>${fmtH(porSemana)}</b></div>
+      <div><small>${esc(nomeMes(ui.mes).split(' ')[0])}</small><b>${mesTxt}</b></div>
+      <div class="det ${alerta ? 'alerta' : ''}">${esc(origem)} · escala ${esc(nomeModelo())}${e ? ' · ' + dias + ' dias de trabalho no mês' : ''}${alerta ? ' · ' + alerta : ''}</div>`;
+  };
+  box.innerHTML = setor === 'apoio' && modelo12() ? com5x2(calc) : calc();
 }
 function fecharModal(){ ui.editId = null; document.getElementById('modal-root').innerHTML = ''; }
 
@@ -2276,6 +2326,7 @@ document.addEventListener('change', ev=>{
     el.checked = false; alert('No 5x2 são 2 folgas por semana: marque no máximo 2 dias fixos.'); return;
   }
   if(el.id==='m-semint' || el.id==='m-setor') marcarSemIntervalo();
+  if(/^m-(ent|sai|int-ini|int-fim|semint|setor|atalho|12turno)$/.test(el.id || '')) setTimeout(atualizarHoras, 0);
   if(el.id==='m-semint') return;
   if(el.id==='m-ent' || el.id==='m-setor' || el.id==='m-12turno') { completarSaida12(); return; }
   if(el.id==='m-int-ini' && el.value){
@@ -2339,7 +2390,7 @@ function medirFixos(){
 if(window.ResizeObserver){ const ro = new ResizeObserver(medirFixos); ['.topbar','.controls','.sheet-head'].forEach(sel=>{ const el = document.querySelector(sel); if(el) ro.observe(el); }); }
 window.addEventListener('resize', medirFixos);
 document.getElementById('f-busca').addEventListener('input', ev=>{ ui.busca = ev.target.value; render(); });
-document.addEventListener('input', ev=>{ if(ev.target && ev.target.id==='m-ent') completarSaida12(); });
+document.addEventListener('input', ev=>{ if(ev.target && ev.target.id==='m-ent') completarSaida12(); if(ev.target && /^m-(ent|sai|int-ini|int-fim)$/.test(ev.target.id)) atualizarHoras(); });
 
 // =====================================================================
 // NUVEM: o app de gestão conversa com o servidor (Google Apps Script).
