@@ -1544,6 +1544,7 @@ function render(){
   });
   const notasRH = avisosRH(doSetor);
   notasRH.forEach(a=> itens.push(`<li>${a}</li>`));
+  const avPub = avisoPublicacao(); if(avPub) itens.unshift(`<li>${avPub}</li>`);
   avisos12().forEach(a=> itens.push(`<li><b>Configurações da escala 12x36:</b> ${esc(a)} (ajuste no quadro "Configurações da escala 12x36", no fim da página)</li>`));
   if(itens.length){
     al.className = 'alerts no-print';
@@ -2736,7 +2737,7 @@ function montarPublicacao(mes){
 async function abrirPublicar(){
   modalNuvem(`<div class="nv-msg">Carregando meses publicados…</div>`, 'Publicar escala para a equipe');
   let meses = [];
-  try{ const r = await api('mesesPublicados'); if(r.ok) meses = r.meses; }catch(e){}
+  try{ const r = await api('mesesPublicados'); if(r.ok){ meses = r.meses; ui.publicados = meses.map(m=> m.mes); render(); } }catch(e){}
   // a equipe vê só o mês atual e o seguinte (a trava fica no servidor)
   const d = new Date(), mesHoje = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
   const janela = [mesHoje, proximoMes(mesHoje, 1)];
@@ -3602,8 +3603,28 @@ function campoRH(e){
     ${fer.length ? `<div class="ferias-rh"><b>Lançado no RH:</b> ${fer.map(ausenciaBR).join(' · ')}</div>` : ''}`;
 }
 
+// meses que estão publicados no servidor (para avisar quando a escala publicada estiver acabando)
+async function atualizarPublicados(){
+  if(!nuvem.token) return;
+  try{ const r = await api('mesesPublicados'); if(r.ok){ ui.publicados = (r.meses || []).map(m=> m.mes); if(!document.body.classList.contains('travado')) render(); } }catch(e){}
+}
+const AVISO_MESES = 2; // avisa quando a escala publicada cobrir só até 2 meses à frente
+function avisoPublicacao(){
+  if(!ui.publicados) return '';
+  const d = new Date(), hoje = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
+  const fut = ui.publicados.filter(m=> m >= hoje).sort();
+  const btn = '<button type="button" class="btn btn-amber" id="pub-renovar" style="margin-left:8px;padding:4px 10px;font-size:12.5px;">Publicar agora</button>';
+  if(!fut.length) return `<b>Escala publicada:</b> não há nenhum mês publicado de ${esc(nomeMes(hoje))} em diante. A equipe não está vendo a escala.${btn}`;
+  const ult = fut[fut.length - 1], [y1,m1] = hoje.split('-').map(Number), [y2,m2] = ult.split('-').map(Number);
+  const falta = (y2*12 + m2) - (y1*12 + m1);
+  if(falta > AVISO_MESES) return '';
+  return `<b>Escala publicada acabando:</b> vai só até <b>${esc(nomeMes(ult))}</b>${falta === 0 ? ' (este mês)' : ''}. Publique de novo para estender por mais 12 meses.${btn}`;
+}
+document.addEventListener('click', ev=>{ const b = ev.target.closest && ev.target.closest('#pub-renovar'); if(b) abrirPublicar(); });
+
 async function checarRH(abrir){
   if(!nuvem.token) return;
+  atualizarPublicados();
   sincronizarFeriasRH();
   try{
     const r = await api('rhPendentes'); if(!r.ok) return;
