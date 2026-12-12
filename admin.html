@@ -180,6 +180,10 @@ td.c{text-align:center;padding:3px 2px;}
 .cel{width:26px;height:24px;border-radius:6px;border:1px solid transparent;font-size:11px;font-weight:700;cursor:pointer;position:relative;transition:transform .08s;}
 .cel:hover:not([disabled]){transform:scale(1.08);}
 .cel.T,.cel.N,.cel.D,.cel.C{background:var(--trab);color:var(--trab-ink);}
+.cel.H{background:#DCE8F8;color:#1D4F91;border-color:#A9C3EA;font-size:9px;}
+.cel.fer-trab{box-shadow:inset 0 0 0 2px #2463B5;}
+thead th.fer{background:#DCE8F8;} thead th.fer span,thead th.fer b{color:#1D4F91;}
+@media (prefers-color-scheme: dark){ .cel.H{background:#1C2E4A;color:#A9C7F2;border-color:#2F4A73;} thead th.fer{background:#1C2E4A;} thead th.fer span,thead th.fer b{color:#A9C7F2;} }
 .cel.F{background:var(--folga);color:var(--folga-ink);border-color:var(--folga-borda);}
 .cel.V{background:var(--ferias);color:var(--ferias-ink);cursor:default;font-size:9px;}
 .cel.A{background:var(--atestado);color:var(--atestado-ink);cursor:default;font-size:9px;}
@@ -508,6 +512,7 @@ body:not(.travado) .trava{display:none;}
         <span><i style="background:var(--folga);color:var(--folga-ink)">F</i> Folga</span>
         <span><i style="background:var(--ferias);color:var(--ferias-ink)">FÉ</i> Férias</span>
         <span><i style="background:var(--atestado);color:var(--atestado-ink);font-size:8px;">AT</i> Atestado</span>
+        <span id="leg-fer"><i style="background:#DCE8F8;color:#1D4F91;font-size:8px;">FR</i> Feriado</span>
         <span class="no-print"><i style="background:var(--trab);position:relative;"><b style="position:absolute;top:2px;right:2px;width:5px;height:5px;border-radius:50%;background:var(--primary)"></b></i> Ajustado à mão</span>
       </div>
     </div>
@@ -657,6 +662,71 @@ const FUNCOES_APOIO = ['Escritório', 'Limpeza', 'Troca de óleo', 'Outro'];
 // Folgas fixas no 5x2 (0 = segunda ... 6 = domingo). 2 dias = sempre esses; 1 dia = esse + o app escolhe a outra.
 // Quem tinha só "folga fixa sábado e domingo" (folgaFixa) continua igual.
 const DIAS_CURTO = ['seg','ter','qua','qui','sex','sáb','dom'];
+// ---------- Feriados (escritório e apoio, no 5x2) ----------
+// Nos feriados quem é do escritório e apoio folga (FR). A gerência pode marcar à mão para trabalhar.
+// Feriados nacionais + os que a gerência cadastrar (ex.: municipais); dá para desmarcar um nacional.
+function pascoa(y){ const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mes=Math.floor((h+l-7*m+114)/31),dia=((h+l-7*m+114)%31)+1; return Date.UTC(y, mes-1, dia); }
+function feriadosNacionais(y){
+  const f = { [`${y}-01-01`]:'Confraternização Universal (Ano Novo)', [`${y}-04-21`]:'Tiradentes', [`${y}-05-01`]:'Dia do Trabalho', [`${y}-09-07`]:'Independência do Brasil',
+    [`${y}-10-12`]:'Nossa Senhora Aparecida', [`${y}-11-02`]:'Finados', [`${y}-11-15`]:'Proclamação da República', [`${y}-11-20`]:'Dia da Consciência Negra', [`${y}-12-25`]:'Natal' };
+  f[toIso(pascoa(y) - 2*DAY)] = 'Sexta-feira Santa';
+  return f;
+}
+const cacheFer = {};
+function feriadosAno(y){
+  const chave = y + '|' + JSON.stringify(state.feriadosExtras || {}) + '|' + (state.feriadosOff || []).join(',');
+  if(cacheFer[y] && cacheFer[y].chave === chave) return cacheFer[y].f;
+  const f = Object.assign(feriadosNacionais(y), {});
+  Object.entries(state.feriadosExtras || {}).forEach(([iso, nome])=>{ if(iso.slice(0,4) === String(y)) f[iso] = nome; });
+  (state.feriadosOff || []).forEach(iso=>{ delete f[iso]; });
+  cacheFer[y] = { chave, f };
+  return f;
+}
+const feriado = t => feriadosAno(new Date(t).getUTCFullYear())[toIso(t)] || '';
+
+function abrirFeriados(msg){
+  const y = Number(ui.mes.slice(0,4)), nac = feriadosNacionais(y), off = state.feriadosOff || [], extras = state.feriadosExtras || {};
+  const todos = Object.keys(nac).concat(Object.keys(extras).filter(k=> k.slice(0,4)===String(y) && !nac[k])).sort();
+  const dw = iso => ['dom','seg','ter','qua','qui','sex','sáb'][new Date(fromIso(iso)).getUTCDay()];
+  const linha = iso => {
+    const ehNac = !!nac[iso], ativo = !off.includes(iso);
+    return `<div class="nv-item"><div><b>${esc(dataBR(iso))}</b> <small style="display:inline">(${dw(iso)})</small> · ${esc(nac[iso] || extras[iso])}
+      <small>${ehNac ? 'Feriado nacional' : 'Cadastrado pela gerência'}${ativo ? '' : ' · <b>desligado</b>: o escritório e apoio trabalham normal'}</small></div>
+      <div class="nv-acoes">${ehNac ? `<button class="btn ${ativo ? 'btn-light' : 'btn-amber'}" data-fertoggle="${iso}">${ativo ? 'Não folgar' : 'Folgar'}</button>` : `<button class="btn btn-danger" data-ferdel="${iso}">Remover</button>`}</div></div>`;
+  };
+  modalNuvem(`
+    ${msg ? `<div class="nv-msg ok">${esc(msg)}</div>` : ''}
+    <div class="nv-msg">Nos feriados, quem é do <b>escritório e apoio</b> folga (aparece <b>FR</b> na escala). Para alguém trabalhar no feriado, clique no dia dele na escala: vira <b>T</b> com borda azul e o app mostra "Trabalha no feriado". A pista e os caixas no 12x36 seguem a escala normal.</div>
+    <h3 style="margin:4px 0 0;font-size:15px;">Feriados de ${y}</h3>
+    <div class="nv-lista">${todos.map(linha).join('')}</div>
+    <form id="fer-form" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;padding:0;">
+      <div class="field" style="flex:0 0 160px;"><label for="fer-data">Novo feriado (ex.: municipal)</label><input type="date" id="fer-data" required></div>
+      <div class="field" style="flex:1;min-width:160px;"><label for="fer-nome">Nome</label><input id="fer-nome" maxlength="50" required placeholder="ex.: Aniversário de Rio Verde"></div>
+      <button type="submit" class="btn btn-amber">Adicionar</button>
+    </form>
+    <div class="modal-actions"><span></span><button class="btn btn-light" id="m-cancelar">Fechar</button></div>`, 'Feriados · escritório e apoio');
+}
+document.addEventListener('click', ev=>{
+  const b = ev.target.closest && ev.target.closest('button'); if(!b) return;
+  if(b.id==='pill-feriados') return abrirFeriados();
+  if(b.dataset.fertoggle){
+    const iso = b.dataset.fertoggle, off = state.feriadosOff = state.feriadosOff || [];
+    const i = off.indexOf(iso); if(i >= 0) off.splice(i, 1); else off.push(iso);
+    salvar(); render(); return abrirFeriados(i >= 0 ? 'Feriado ligado: o escritório e apoio folgam.' : 'Feriado desligado: o escritório e apoio trabalham normal nesse dia.');
+  }
+  if(b.dataset.ferdel){ delete (state.feriadosExtras || {})[b.dataset.ferdel]; salvar(); render(); return abrirFeriados('Feriado removido.'); }
+});
+document.addEventListener('submit', ev=>{
+  if(ev.target.id !== 'fer-form') return;
+  ev.preventDefault();
+  const iso = document.getElementById('fer-data').value, nome = document.getElementById('fer-nome').value.trim().slice(0, 50);
+  if(!iso || !nome) return;
+  state.feriadosExtras = state.feriadosExtras || {}; state.feriadosExtras[iso] = nome;
+  state.feriadosOff = (state.feriadosOff || []).filter(x=> x !== iso);
+  if(ui.mes.slice(0,4) !== iso.slice(0,4)) ui.mes = iso.slice(0,7);
+  salvar(); render(); abrirFeriados('Feriado adicionado: ' + dataBR(iso) + ' · ' + nome);
+});
+
 // Data em que a escala começa a valer: antes dela os dias ficam bloqueados e a equipe não vê
 const INICIO_PADRAO = '2026-12-15';
 function inicioT(){ return state.inicioEscala ? fromIso(state.inicioEscala) : -Infinity; }
@@ -889,7 +959,7 @@ function periodosCobertura(lista){
   return Object.keys(PERIODOS).filter(p=> lista.some(e=>periodo(e.turno)===p));
 }
 // Letra que aparece na escala: todo dia de trabalho é T (a cor mostra se é dia, noite etc.); folga é F
-const letraDia = s => s==='V' ? 'FÉ' : s==='A' ? 'AT' : s==='F' ? 'F' : 'T';
+const letraDia = s => s==='V' ? 'FÉ' : s==='A' ? 'AT' : s==='H' ? 'FR' : s==='F' ? 'F' : 'T';
 const AUS = s => s==='V' || s==='A'; // ausente: férias ou atestado
 const NOME_PERIODO = { manha:'Manhã', tarde:'Tarde', noite:'Noite', dia:'Dia' };
 // mínimo de pessoas por período (cada modelo guarda os seus)
@@ -1114,7 +1184,8 @@ function gerar(mes){
       if(e.id === fsId && estados[5] === 'T') estados[5] = 'C';
       ultimoPar[e.id] = estados.map((s,d)=> s==='F' ? d : '').filter(x=>x!=='').join(',');
       dias.forEach((t,d)=>{
-        const st = ferias[d] ? ausencia(e, t) : estados[d];
+        let st = ferias[d] ? ausencia(e, t) : estados[d];
+        if(st === 'T' && ehApoio(e) && feriado(t)) st = 'H'; // feriado: escritório e apoio folgam
         base[e.id + '|' + toIso(t)] = st;
         if(st==='F' || st==='N') cnt[d]++; // na noite ele sai do turno de origem
         run[e.id] = trabalha(st) ? run[e.id]+1 : 0;
@@ -1406,6 +1477,7 @@ function render(){
 
   document.getElementById('n-pista').textContent = state.employees.filter(e=>e.setor==='pista').length;
   document.getElementById('n-caixas').textContent = state.employees.filter(e=>e.setor==='caixas').length;
+  document.getElementById('leg-fer').hidden = ui.setor !== 'apoio';
   document.getElementById('n-apoio').textContent = state.employees.filter(e=>e.setor==='apoio').length;
   document.querySelectorAll('.tabs button').forEach(b=> b.classList.toggle('on', b.dataset.tab===ui.setor));
   document.getElementById('f-mes').value = ui.mes;
@@ -1442,6 +1514,7 @@ function render(){
     <span class="pill ${comAviso.length?'bad':'ok'}"><b>${comAviso.length}</b> com regra descumprida</span>
     <span class="pill ${diasBaixos.size?'bad':'ok'}"><b>${diasBaixos.size}</b> turno-dia abaixo do mínimo</span>
     <span class="pill"><b>${totalFer}</b> com férias no mês</span>
+    ${ui.setor === 'apoio' ? (()=>{ const n = dias.filter(t=> feriado(t)).length; return `<button type="button" class="pill" id="pill-feriados" style="cursor:pointer;border-color:#A9C3EA;" title="Ver e ajustar os feriados">🎉 <b>${n}</b> feriado${n===1?'':'s'} no mês</button>`; })() : ''}
     ${state.inicioEscala && dias.some(antesInicio) ? `<span class="pill" title="Os dias antes desta data ficam bloqueados e a equipe não vê. Para mudar: Nuvem → Publicar escala.">Escala começa em <b>${esc(dataBR(state.inicioEscala))}</b></span>` : ''}
     ${(state.vagas||[]).length ? `<button type="button" class="pill" id="pill-vagas" style="cursor:pointer;border-color:var(--gold);background:var(--amber-soft);"><b>${state.vagas.length}</b> vaga${state.vagas.length>1?'s':''} em aberto</button>` : ''}`;
   const vn = document.getElementById('vagas-n'); if(vn) vn.textContent = (state.vagas||[]).length || '';
@@ -1476,7 +1549,8 @@ function render(){
   const isoHoje = hojeIsoDia();
   const diaCls = t => (dow(t)===0 ? 'dom ' : '') + (dow(t)===1 ? 'seg ' : '') + (toIso(t)===isoHoje ? 'hoje' : '');
   let html = `<table><thead><tr><th class="nome">Funcionário</th>`;
-  dias.forEach(t=>{ html += `<th class="${diaCls(t)}"${toIso(t)===isoHoje ? ' title="Hoje"' : ''}><span>${toIso(t)===isoHoje ? 'HOJE' : DIA_LETRA[dow(t)]}</span><b>${new Date(t).getUTCDate()}</b></th>`; });
+  const marcaFer = ui.setor === 'apoio';
+  dias.forEach(t=>{ const fr = marcaFer && feriado(t); html += `<th class="${diaCls(t)}${fr ? ' fer' : ''}"${fr ? ` title="Feriado: ${esc(fr)}"` : toIso(t)===isoHoje ? ' title="Hoje"' : ''}><span>${toIso(t)===isoHoje ? 'HOJE' : DIA_LETRA[dow(t)]}</span><b>${new Date(t).getUTCDate()}</b></th>`; });
   html += `<th>Dom. de folga</th></tr></thead><tbody>`;
 
   let perAtual = null;
@@ -1509,10 +1583,10 @@ function render(){
       const noite = (e.setor==='caixas' && revez() && dow(t)===0) ? 'plantão 19:00 às 06:00' : '22:00 às 06:00';
       const tip = d12
         ? `${ddmm(t)}: ${s==='D'?'plantão do dia, '+horarioDe(e, d12):s==='N'?'plantão da noite, '+horarioDe(e, d12):s==='F'?'folga':'férias'}${ov?' (ajustado à mão)':''}`
-        : `${ddmm(t)}: ${s==='T'?'trabalha no turno dele':s==='N'?'noite, '+noite:s==='D'?'plantão do domingo, 07:00 às 19:00':s==='C'?'cobre o caixa à noite, 22:00 às 06:00':s==='F'?'folga':'férias'}${ov?' (ajustado à mão)':''}`;
+        : `${ddmm(t)}: ${s==='H'?'feriado ('+feriado(t)+'), folga. Clique para marcar que trabalha':g.base[k]==='H'&&s==='T'?'trabalha no feriado ('+feriado(t)+')':s==='T'?'trabalha no turno dele':s==='N'?'noite, '+noite:s==='D'?'plantão do domingo, 07:00 às 19:00':s==='C'?'cobre o caixa à noite, 22:00 às 06:00':s==='F'?'folga':'férias'}${ov?' (ajustado à mão)':''}`;
       html += antesInicio(t)
         ? `<td class="c ${diaCls(t)} antes"><button class="cel antes" disabled title="${ddmm(t)}: antes do início da escala (${esc(dataBR(state.inicioEscala))}). A equipe não vê este dia." aria-label="${ddmm(t)}: bloqueado">🔒</button></td>`
-        : `<td class="c ${diaCls(t)}"><button class="cel ${s}${ov?' ov':''}" data-cel="${k}" title="${tip}" ${AUS(s)?'disabled':''}>${txt}</button></td>`;
+        : `<td class="c ${diaCls(t)}"><button class="cel ${s}${ov?' ov':''}${g.base[k]==='H' && s==='T' ? ' fer-trab' : ''}" data-cel="${k}" title="${tip}" ${AUS(s)?'disabled':''}>${txt}</button></td>`;
     });
     html += `<td class="domf ${c.domF===0?'zero':''}">${c.domF}</td></tr>`;
   });
@@ -2010,7 +2084,7 @@ function exportarExcel(){
       const itx = intervaloDe(e, d12x, autoX);
       linhas.push([horarioDe(e, d12x), itx ? (itx.indenizado ? itx.texto : itx.ini + ' às ' + itx.fim) : '-', e.nome,
         d12x ? (d12x[e.id].turno==='dia' ? 'Dia' : 'Noite') + ' turma ' + d12x[e.id].turma : diasFixos(e).length ? nomeFixos(e) : e.domingo,
-        ...dias.map(t=>{ if(antesInicio(t)) return '—'; const s = valor(g, e.id, t); return s==='V' ? 'FÉRIAS' : s==='A' ? 'ATESTADO' : letraDia(s); }), c.domF]);
+        ...dias.map(t=>{ if(antesInicio(t)) return '—'; const s = valor(g, e.id, t); return s==='V' ? 'FÉRIAS' : s==='A' ? 'ATESTADO' : s==='H' ? 'FERIADO' : letraDia(s); }), c.domF]);
     });
     linhas.push([]);
     periodosCobertura(lista).forEach(p=>{
@@ -2085,6 +2159,7 @@ function exportarPdf(meses, setores){
     C:{fill:[187,235,204], text:[20,95,52]},
     'FÉ':{fill:[253,240,213], text:[154,91,10]},
     'AT':{fill:[233,221,250], text:[91,33,182]},
+    H:{fill:[220,232,248], text:[29,79,145]},
   };
   const geradoEm = 'Gerado em ' + new Date().toLocaleDateString('pt-BR');
   let primeira = true;
@@ -2282,6 +2357,7 @@ document.addEventListener('click', ev=>{
     if(AUS(atual)) return;
     // folga <-> trabalho; se o dia original era de noite (N), voltar pro trabalho volta pra noite
     let novo = atual==='F' ? (['N','D','C'].includes(g.base[k]) ? g.base[k] : 'T') : 'F';
+    if(g.base[k] === 'H') novo = atual === 'H' ? 'T' : 'H'; // feriado: clique marca para trabalhar; de novo, volta a folgar
     // no 12x36 o dia extra é um plantão do turno dele (dia ou noite), pra contar na cobertura
     const e = state.employees.find(x=> x.id===Number(id));
     if(novo==='T' && modelo12() && !ehApoio(e)){ const i = distribuicao12()[id]; novo = i && i.turno==='noite' ? 'N' : 'D'; }
@@ -2589,11 +2665,13 @@ function descreverDia(e, s, t, d12, it){
   if(s==='F') return { s, txt:'Folga', h:'', i:'' };
   if(s==='V') return { s, txt:'Férias', h:'', i:'' };
   if(s==='A') return { s, txt:'Atestado médico', h:'', i:'' };
+  if(s==='H') return { s:'F', txt:'Feriado · ' + feriado(t), h:'', i:'' }; // nos apps aparece como folga, com o nome do feriado
   const int = it && !it.indenizado ? it.ini + ' às ' + it.fim : '';
   if(modelo12()){
     if(s==='D') return { s, txt:'Plantão do dia', h:horarioDe(e, d12), i:int };
     if(s==='N') return { s, txt:'Plantão da noite', h:horarioDe(e, d12), i:int };
   }
+  if(s==='T' && ehApoio(e) && feriado(t)) return { s, txt:'Trabalha no feriado (' + feriado(t) + ')', h:e.turno, i:int };
   if(s==='T') return { s, txt:'Trabalha', h:e.turno, i:int };
   if(s==='N') return (e.setor==='caixas' && revez() && dow(t)===0)
     ? { s, txt:'Plantão da noite', h:'19:00 às 06:00', i:'' }
