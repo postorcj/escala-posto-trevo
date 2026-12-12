@@ -268,6 +268,15 @@ tfoot .lbl{display:flex;align-items:center;justify-content:space-between;gap:6px
 @media (max-width:520px){ .horas-box{grid-template-columns:1fr 1fr;} }
 .cel.antes{background:var(--surface-2);color:var(--ink-soft);border-color:var(--rule);cursor:not-allowed;font-size:11px;line-height:1;padding:0;filter:grayscale(.3);opacity:.85;}
 td.antes{color:var(--ink-soft);}
+/* guia ao passar o mouse num dia: destaca a linha do funcionário e a coluna do dia */
+#tablewrap tr.hov-row td{background-color:rgba(245,184,0,.10);}
+#tablewrap tr.hov-row td.nome{box-shadow:inset 4px 0 0 var(--gold);}
+#tablewrap thead th.hov-col{background:var(--gold) !important;}
+#tablewrap thead th.hov-col span,#tablewrap thead th.hov-col b{color:var(--on-gold) !important;}
+#tablewrap td.hov-col{background-color:rgba(245,184,0,.10);}
+#tablewrap .cel.hov{outline:3px solid var(--gold);outline-offset:1px;transform:scale(1.12);z-index:3;}
+.cel-guia{position:fixed;z-index:95;pointer-events:none;background:#0B2E1D;color:#fff;border:2px solid var(--gold);border-radius:10px;padding:7px 10px;font-size:12.5px;line-height:1.4;box-shadow:0 8px 24px rgba(0,0,0,.3);max-width:300px;}
+.cel-guia b{color:var(--gold);}
 .vagas-n{background:var(--gold);color:var(--on-gold);border-radius:999px;padding:0 7px;margin-left:3px;font-size:12px;}
 .vagas-n:empty{display:none;}
 .vaga{border:1px solid var(--rule);border-left:5px solid var(--gold);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;background:var(--surface-2);}
@@ -2079,6 +2088,48 @@ function aplicarBuscaRH(valor){
 document.addEventListener('input', ev=>{ if(ev.target && ev.target.id==='m-busca-rh') aplicarBuscaRH(ev.target.value); });
 document.addEventListener('change', ev=>{ if(ev.target && ev.target.id==='m-busca-rh') aplicarBuscaRH(ev.target.value); });
 
+// ---------- guia ao passar o mouse sobre um dia da escala ----------
+// Mostra de quem é e qual dia é, e o que acontece ao clicar (evita marcar folga no dia ou na pessoa errada)
+const DIA_NOME = ['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
+function limparGuia(){
+  document.querySelectorAll('#tablewrap .hov-row,#tablewrap .hov-col,#tablewrap .cel.hov').forEach(x=> x.classList.remove('hov-row','hov-col','hov'));
+  const g = document.getElementById('cel-guia'); if(g) g.remove();
+}
+function mostrarGuia(cel, ev){
+  limparGuia();
+  const td = cel.closest('td'), tr = cel.closest('tr'), tabela = cel.closest('table');
+  if(!td || !tr || !tabela) return;
+  const col = [...tr.children].indexOf(td);
+  tr.classList.add('hov-row'); cel.classList.add('hov');
+  const th = tabela.querySelector('thead tr').children[col]; if(th) th.classList.add('hov-col');
+  tabela.querySelectorAll('tbody tr:not(.grp)').forEach(l=>{ const c = l.children[col]; if(c && c !== td) c.classList.add('hov-col'); });
+  const [id, iso] = (cel.dataset.cel || '').split('|');
+  const e = state.employees.find(x=> x.id === Number(id)); if(!e || !iso) return;
+  const t = fromIso(iso), g = ultimaGeracao, atual = valor(g, e.id, t), base = g.base[e.id + '|' + iso];
+  const fer = ehApoio(e) && feriado(t);
+  const estado = atual==='H' ? 'feriado (' + fer + ')' : atual==='F' ? 'folga' : AUS(atual) ? (atual==='V' ? 'férias' : 'atestado') : 'trabalha';
+  const acao = AUS(atual) ? 'não dá para mudar (vem do RH ou do cadastro)'
+    : base==='H' ? (atual==='H' ? 'passa a <b>TRABALHAR no feriado</b>' : 'volta a <b>FOLGAR no feriado</b>')
+    : atual==='F' ? 'passa a <b>TRABALHAR</b>' : 'passa a <b>FOLGAR</b>';
+  const d = document.createElement('div'); d.id = 'cel-guia'; d.className = 'cel-guia';
+  d.innerHTML = `<b>${esc(e.nome)}</b><br>${DIA_NOME[dow(t)]}, <b>${ddmm(t)}</b> · hoje: ${esc(estado)}${state.overrides[e.id + '|' + iso] ? ' (ajustado à mão)' : ''}<br>Clique: ${acao}`;
+  document.body.appendChild(d);
+  moverGuia(ev);
+}
+function moverGuia(ev){
+  const d = document.getElementById('cel-guia'); if(!d || !ev) return;
+  const w = d.offsetWidth, h = d.offsetHeight;
+  d.style.left = Math.min(innerWidth - w - 8, ev.clientX + 16) + 'px';
+  d.style.top = (ev.clientY - h - 14 < 8 ? ev.clientY + 18 : ev.clientY - h - 14) + 'px';
+}
+document.addEventListener('mouseover', ev=>{
+  const cel = ev.target.closest && ev.target.closest('#tablewrap button.cel[data-cel]');
+  if(cel) mostrarGuia(cel, ev); else if(ev.target.closest && !ev.target.closest('#tablewrap td.c')) limparGuia();
+});
+document.addEventListener('mousemove', ev=>{ if(document.getElementById('cel-guia')) moverGuia(ev); });
+document.addEventListener('mouseleave', limparGuia);
+document.addEventListener('scroll', ()=>{ const g = document.getElementById('cel-guia'); if(g) g.remove(); }, true);
+
 // ---------- exportar ----------
 // roda o cálculo de um setor na escala dele (escritório e apoio: sempre 5x2)
 function noSetor(setor, fn){ return setor==='apoio' && modelo12() ? com5x2(fn) : fn(); }
@@ -2379,7 +2430,7 @@ document.addEventListener('click', ev=>{
     const aviso = e ? (apoioNo12(e) ? com5x2(()=> avisoAjuste(e, g, k, t, novo)) : avisoAjuste(e, g, k, t, novo)) : '';
     if(aviso && !confirm(aviso)) return;
     if(novo === g.base[k]) delete state.overrides[k]; else state.overrides[k] = novo;
-    salvar(); render();
+    limparGuia(); salvar(); render();
     const mesmo = document.querySelector(`[data-cel="${k}"]`);
     if(mesmo) mesmo.focus();
     return;
