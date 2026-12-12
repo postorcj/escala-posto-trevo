@@ -674,9 +674,10 @@ function feriadosNacionais(y){
 }
 const cacheFer = {};
 function feriadosAno(y){
-  const chave = y + '|' + JSON.stringify(state.feriadosExtras || {}) + '|' + (state.feriadosOff || []).join(',');
+  const chave = y + '|' + JSON.stringify(state.feriadosExtras || {}) + '|' + JSON.stringify(state.feriadosAnuais || {}) + '|' + (state.feriadosOff || []).join(',');
   if(cacheFer[y] && cacheFer[y].chave === chave) return cacheFer[y].f;
   const f = Object.assign(feriadosNacionais(y), {});
+  Object.entries(state.feriadosAnuais || {}).forEach(([md, nome])=>{ f[y + '-' + md] = nome; }); // repetem todo ano (ex.: 08-05)
   Object.entries(state.feriadosExtras || {}).forEach(([iso, nome])=>{ if(iso.slice(0,4) === String(y)) f[iso] = nome; });
   (state.feriadosOff || []).forEach(iso=>{ delete f[iso]; });
   cacheFer[y] = { chave, f };
@@ -685,14 +686,16 @@ function feriadosAno(y){
 const feriado = t => feriadosAno(new Date(t).getUTCFullYear())[toIso(t)] || '';
 
 function abrirFeriados(msg){
-  const y = Number(ui.mes.slice(0,4)), nac = feriadosNacionais(y), off = state.feriadosOff || [], extras = state.feriadosExtras || {};
+  const y = Number(ui.mes.slice(0,4)), nac = feriadosNacionais(y), off = state.feriadosOff || [], anuais = state.feriadosAnuais || {};
+  const extras = Object.assign({}, state.feriadosExtras || {});
+  Object.entries(anuais).forEach(([md, nome])=>{ extras[y + '-' + md] = nome; });
   const todos = Object.keys(nac).concat(Object.keys(extras).filter(k=> k.slice(0,4)===String(y) && !nac[k])).sort();
   const dw = iso => ['dom','seg','ter','qua','qui','sex','sáb'][new Date(fromIso(iso)).getUTCDay()];
   const linha = iso => {
     const ehNac = !!nac[iso], ativo = !off.includes(iso);
     return `<div class="nv-item"><div><b>${esc(dataBR(iso))}</b> <small style="display:inline">(${dw(iso)})</small> · ${esc(nac[iso] || extras[iso])}
-      <small>${ehNac ? 'Feriado nacional' : 'Cadastrado pela gerência'}${ativo ? '' : ' · <b>desligado</b>: o escritório e apoio trabalham normal'}</small></div>
-      <div class="nv-acoes">${ehNac ? `<button class="btn ${ativo ? 'btn-light' : 'btn-amber'}" data-fertoggle="${iso}">${ativo ? 'Não folgar' : 'Folgar'}</button>` : `<button class="btn btn-danger" data-ferdel="${iso}">Remover</button>`}</div></div>`;
+      <small>${ehNac ? 'Feriado nacional' : anuais[iso.slice(5)] ? 'Cadastrado pela gerência · repete todo ano' : 'Cadastrado pela gerência · só em ' + y}${ativo ? '' : ' · <b>desligado em ' + y + '</b>: o escritório e apoio trabalham normal'}</small></div>
+      <div class="nv-acoes">${ehNac || anuais[iso.slice(5)] ? `<button class="btn ${ativo ? 'btn-light' : 'btn-amber'}" data-fertoggle="${iso}" title="Só neste ano">${ativo ? 'Não folgar em ' + y : 'Folgar'}</button>` : ''}${ehNac ? '' : `<button class="btn btn-danger" data-ferdel="${iso}">Remover</button>`}</div></div>`;
   };
   modalNuvem(`
     ${msg ? `<div class="nv-msg ok">${esc(msg)}</div>` : ''}
@@ -702,6 +705,7 @@ function abrirFeriados(msg){
     <form id="fer-form" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;padding:0;">
       <div class="field" style="flex:0 0 160px;"><label for="fer-data">Novo feriado (ex.: municipal)</label><input type="date" id="fer-data" required></div>
       <div class="field" style="flex:1;min-width:160px;"><label for="fer-nome">Nome</label><input id="fer-nome" maxlength="50" required placeholder="ex.: Aniversário de Rio Verde"></div>
+      <label class="check" style="flex-basis:100%;"><input type="checkbox" id="fer-anual" checked> Repetir todo ano no mesmo dia (o ano da data não importa)</label>
       <button type="submit" class="btn btn-amber">Adicionar</button>
     </form>
     <div class="modal-actions"><span></span><button class="btn btn-light" id="m-cancelar">Fechar</button></div>`, 'Feriados · escritório e apoio');
@@ -714,17 +718,27 @@ document.addEventListener('click', ev=>{
     const i = off.indexOf(iso); if(i >= 0) off.splice(i, 1); else off.push(iso);
     salvar(); render(); return abrirFeriados(i >= 0 ? 'Feriado ligado: o escritório e apoio folgam.' : 'Feriado desligado: o escritório e apoio trabalham normal nesse dia.');
   }
-  if(b.dataset.ferdel){ delete (state.feriadosExtras || {})[b.dataset.ferdel]; salvar(); render(); return abrirFeriados('Feriado removido.'); }
+  if(b.dataset.ferdel){
+    const iso = b.dataset.ferdel, md = iso.slice(5), anual = (state.feriadosAnuais || {})[md];
+    if(anual && !confirm('Remover "' + anual + '" de TODOS os anos?')) return;
+    delete (state.feriadosExtras || {})[iso]; if(anual) delete state.feriadosAnuais[md];
+    salvar(); render(); return abrirFeriados('Feriado removido.');
+  }
 });
 document.addEventListener('submit', ev=>{
   if(ev.target.id !== 'fer-form') return;
   ev.preventDefault();
   const iso = document.getElementById('fer-data').value, nome = document.getElementById('fer-nome').value.trim().slice(0, 50);
   if(!iso || !nome) return;
-  state.feriadosExtras = state.feriadosExtras || {}; state.feriadosExtras[iso] = nome;
-  state.feriadosOff = (state.feriadosOff || []).filter(x=> x !== iso);
+  if(document.getElementById('fer-anual').checked){
+    state.feriadosAnuais = state.feriadosAnuais || {}; state.feriadosAnuais[iso.slice(5)] = nome;
+    state.feriadosOff = (state.feriadosOff || []).filter(x=> x.slice(5) !== iso.slice(5));
+  } else {
+    state.feriadosExtras = state.feriadosExtras || {}; state.feriadosExtras[iso] = nome;
+    state.feriadosOff = (state.feriadosOff || []).filter(x=> x !== iso);
+  }
   if(ui.mes.slice(0,4) !== iso.slice(0,4)) ui.mes = iso.slice(0,7);
-  salvar(); render(); abrirFeriados('Feriado adicionado: ' + dataBR(iso) + ' · ' + nome);
+  salvar(); render(); abrirFeriados('Feriado adicionado: ' + (document.getElementById('fer-anual') && state.feriadosAnuais && state.feriadosAnuais[iso.slice(5)] === nome ? dataBR(iso).slice(0,5) + ' de todo ano' : dataBR(iso)) + ' · ' + nome);
 });
 
 // Data em que a escala começa a valer: antes dela os dias ficam bloqueados e a equipe não vê
