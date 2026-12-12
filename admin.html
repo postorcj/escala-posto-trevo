@@ -1189,16 +1189,19 @@ function conferir(e, g){
 
 // ---------- tela ----------
 function ordenar(lista){
+  // dentro de cada grupo (turma, período ou função), em ordem de horário de entrada; o dia do posto começa às 04:00
+  const d12 = modelo12() ? distribuicao12() : null;
+  const ent = e => { const [x, y] = partesTurno(horarioDe(e, d12 && d12[e.id] ? d12 : null)); return mod(minutos(x) - 240, 1440) * 1440 + mod(minutos(y) - minutos(x), 1440); };
+  const porHora = (a,b)=> ent(a) - ent(b) || a.nome.localeCompare(b.nome);
   const fA = e => ehApoio(e) ? 10 + FUNCOES_APOIO.indexOf(e.funcao || 'Outro') : 0;
-  if(lista.some(ehApoio) && lista.some(e=> !ehApoio(e))) return lista.sort((a,b)=> fA(a)-fA(b) || 0) && ordenar(lista.filter(e=>!ehApoio(e))).concat(ordenar(lista.filter(ehApoio)));
-  if(lista.length && ehApoio(lista[0])) return lista.sort((a,b)=> fA(a)-fA(b) || horaEntrada(a.turno)-horaEntrada(b.turno) || a.nome.localeCompare(b.nome));
+  if(lista.some(ehApoio) && lista.some(e=> !ehApoio(e))) return ordenar(lista.filter(e=>!ehApoio(e))).concat(ordenar(lista.filter(ehApoio)));
+  if(lista.length && ehApoio(lista[0])) return lista.sort((a,b)=> fA(a)-fA(b) || porHora(a,b));
   if(modelo12()){
-    const d12 = distribuicao12();
     const k = e => (d12[e.id].turno==='dia' ? 0 : 2) + (d12[e.id].turma==='A' ? 0 : 1);
-    return lista.sort((a,b)=> k(a)-k(b) || horaEntrada(a.turno)-horaEntrada(b.turno) || a.nome.localeCompare(b.nome));
+    return lista.sort((a,b)=> k(a)-k(b) || porHora(a,b));
   }
   const ordemP = {manha:0, tarde:1, noite:2};
-  return lista.sort((a,b)=> ordemP[periodo(a.turno)]-ordemP[periodo(b.turno)] || horaEntrada(a.turno)-horaEntrada(b.turno) || a.nome.localeCompare(b.nome));
+  return lista.sort((a,b)=> ordemP[periodo(a.turno)]-ordemP[periodo(b.turno)] || porHora(a,b));
 }
 
 // Painel do revezamento de fim de semana (só na aba Caixas)
