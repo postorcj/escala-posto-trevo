@@ -458,6 +458,7 @@ body:not(.travado) .trava{display:none;}
       <button class="btn btn-amber" id="btn-instalar" hidden title="Instala o painel como um aplicativo no computador">⬇ Instalar no computador</button>
       <button class="btn btn-dark" id="btn-dash">Dashboard</button>
       <button class="btn btn-dark" id="btn-rel">Relatórios</button>
+      <button class="btn btn-dark" id="btn-ind" title="Imprimir a escala de cada funcionário, igual ao app Meu RH (para quem está sem celular)">Escala individual</button>
       <button class="btn btn-dark" id="btn-xlsx">Exportar Excel</button>
       <button class="btn btn-dark" id="btn-pdf">Exportar PDF</button>
       <button class="btn btn-amber" id="btn-print">Imprimir escala</button>
@@ -1712,7 +1713,7 @@ function abrirModal(id){
         </div>
         ${campoRH(e)}
         <div class="modal-actions">
-          ${e ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="btn btn-danger" id="m-excluir">Excluir</button>${ajustesDe(e.id).length ? `<button type="button" class="btn btn-light" id="m-limpar-aj" title="Volta os dias trocados à mão deste funcionário para a regra da escala">Desfazer ${ajustesDe(e.id).length} ajuste${ajustesDe(e.id).length>1?'s':''} à mão</button>` : ''}</div>` : '<span></span>'}
+          ${e ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="btn btn-danger" id="m-excluir">Excluir</button><button type="button" class="btn btn-light" id="m-imprimir-ind" title="Imprimir a escala dele igual ao app">🖨 Imprimir escala</button>${ajustesDe(e.id).length ? `<button type="button" class="btn btn-light" id="m-limpar-aj" title="Volta os dias trocados à mão deste funcionário para a regra da escala">Desfazer ${ajustesDe(e.id).length} ajuste${ajustesDe(e.id).length>1?'s':''} à mão</button>` : ''}</div>` : '<span></span>'}
           <div><button type="button" class="btn btn-light" id="m-cancelar">Cancelar</button><button type="submit" class="btn btn-amber">Salvar</button></div>
         </div>
       </form>
@@ -2088,6 +2089,105 @@ function aplicarBuscaRH(valor){
 document.addEventListener('input', ev=>{ if(ev.target && ev.target.id==='m-busca-rh') aplicarBuscaRH(ev.target.value); });
 document.addEventListener('change', ev=>{ if(ev.target && ev.target.id==='m-busca-rh') aplicarBuscaRH(ev.target.value); });
 
+// ---------- ESCALA INDIVIDUAL PARA IMPRIMIR (igual ao app Meu RH) ----------
+// Para quem está sem celular: uma ficha por funcionário, com o calendário do mês, horário e intervalo. Duas por folha A4.
+function abrirIndividual(marcados){
+  const d = new Date(), mesHoje = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
+  const meses = [mesHoje, proximoMes(mesHoje, 1)];
+  const sel = new Set((marcados || []).map(Number));
+  const grupo = st => { const l = ordenar(state.employees.filter(e=> e.setor===st)); if(!l.length) return '';
+    return `<div style="margin-top:6px;"><b style="font-size:13px;">${esc(SETORES[st])}</b> <button type="button" class="btn btn-light" data-indtodos="${st}" style="padding:2px 8px;font-size:11.5px;">marcar todos</button></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 12px;">${l.map(e=>`<label class="check" style="font-weight:500;font-size:13px;"><input type="checkbox" class="ind-func" data-setor="${st}" value="${e.id}" ${sel.has(e.id)?'checked':''}> ${esc(e.nome)}</label>`).join('')}</div>`; };
+  modalNuvem(`
+    <div class="nv-msg">Imprime a escala de cada funcionário <b>no mesmo formato do app Meu RH</b>: calendário do mês, horário, intervalo e folgas.</div>
+    <div class="field"><label for="ind-mes">Meses</label><select id="ind-mes">
+      <option value="${meses.join(',')}">${esc(nomeMes(meses[0]))} e ${esc(nomeMes(meses[1]))} · uma folha por funcionário</option>
+      ${meses.map(m=>`<option value="${m}">Só ${esc(nomeMes(m))} · duas pessoas por folha</option>`).join('')}</select></div>
+    <div class="nv-lista" style="max-height:44vh;">${['pista','caixas','apoio'].map(grupo).join('')}</div>
+    <div class="nv-msg" id="ind-erro"></div>
+    <div class="modal-actions"><button class="btn btn-light" id="m-cancelar">Fechar</button><button class="btn btn-amber" id="ind-imprimir">🖨 Imprimir</button></div>`, 'Escala individual para imprimir');
+  const box = document.querySelector('.modal'); if(box) box.style.maxWidth = '760px';
+}
+function htmlFichas(ids, mesesTxt){
+  const meses = String(mesesTxt).split(',');
+  const ord = ordenar(state.employees.filter(e=> ids.includes(e.id))).map(e=> e.id);
+  // cada ficha = um funcionário num mês; com dois meses, as duas fichas da pessoa ficam na mesma folha
+  const porMes = {}; meses.forEach(m=>{ porMes[m] = {}; montarPublicacao(m).forEach(c=>{ porMes[m][Number(c.id)] = c; }); });
+  const itens = [];
+  ord.forEach(id=> meses.forEach(m=>{ const c = porMes[m][id]; if(c) itens.push({ c, mes: m }); }));
+  const cod = s => s==='V' ? 'FÉ' : s==='A' ? 'AT' : s==='F' ? 'F' : 'T';
+  const cls = s => s==='V' ? 'V' : s==='A' ? 'A' : s==='F' ? 'F' : 'T';
+  const DS = ['D','S','T','Q','Q','S','S'];
+  const ficha = ({ c, mes })=>{
+    const [y, m] = mes.split('-').map(Number), ultimoDia = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const dias = c.dias || [];
+    const w1 = new Date(Date.UTC(y, m-1, 1)).getUTCDay(), d0 = dias.length ? dias[0].d : ultimoDia + 1;
+    let cal = DS.map((l,i)=>`<div class="ds ${i===0?'dom':''}">${l}</div>`).join('');
+    for(let i = 0; i < w1; i++) cal += '<div></div>';
+    for(let k = 1; k < d0; k++) cal += `<div class="d B"><b>${k}</b><span>🔒</span></div>`;
+    dias.forEach(x=>{ const fer = /^Feriado/.test(x.txt || ''); cal += `<div class="d ${cls(x.s)}"><b>${x.d}</b><span>${fer ? 'FR' : cod(x.s)}</span></div>`; });
+    const nT = dias.filter(x=> !['F','V','A'].includes(x.s)).length, nF = dias.filter(x=> x.s==='F').length;
+    const folgas = dias.filter(x=> x.s==='F').map(x=> x.d + (/^Feriado/.test(x.txt||'') ? ' (feriado)' : '')).join(', ');
+    const outros = dias.filter(x=> x.s!=='F' && x.h && x.h !== c.horario).map(x=> x.d + ': ' + x.txt + ' ' + x.h);
+    return `<section class="ficha">
+      <header><div><small>POSTO TREVO · MINHA ESCALA</small><h2>${esc(c.nome)}</h2><p>${esc(SETORES[c.setor] || c.setor)} · ${esc(c.info || '')}</p></div><div class="mes">${esc(nomeMes(mes))}</div></header>
+      <div class="info"><div><small>Horário</small><b>${esc(c.horario || '—')}</b></div><div><small>Intervalo</small><b>${esc(c.intervalo || '—')}</b></div><div><small>No mês</small><b>${nT} dias de trabalho · ${nF} folgas</b></div></div>
+      <div class="cal">${cal}</div>
+      <p class="folgas"><b>Folgas:</b> ${esc(folgas || '—')}${outros.length ? '<br><b>Atenção:</b> ' + esc(outros.join(' · ')) : ''}</p>
+      <p class="leg">T = trabalha · F = folga · FR = feriado · FÉ = férias · AT = atestado${d0 > 1 && dias.length ? ` · 🔒 = antes do início da escala (começa dia ${d0})` : ''} · escala ${esc(c.modelo || '')}</p>
+    </section>`;
+  };
+  // folhas: com 2 meses, uma folha por funcionário; com 1 mês, duas pessoas por folha
+  const folhas = [];
+  if(meses.length > 1){ ord.forEach(id=>{ const l = itens.filter(x=> Number(x.c.id) === id); if(l.length) folhas.push(l); }); }
+  else for(let i = 0; i < itens.length; i += 2) folhas.push(itens.slice(i, i + 2));
+  const fichas = folhas.map(f=> `<div class="folha">${f.map(ficha).join('')}</div>`).join('');
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Escala individual · ${esc(meses.map(nomeMes).join(' e '))}</title>
+<style>
+@page{size:A4 portrait;margin:9mm;}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+body{margin:0;font-family:'Barlow',system-ui,Arial,sans-serif;color:#17221C;background:#fff;}
+.ficha{border:2px solid #0B2E1D;border-radius:14px;padding:12px 14px;margin:0 0 9mm;page-break-inside:avoid;break-inside:avoid;height:134mm;display:flex;flex-direction:column;gap:7px;}
+.folha{page-break-after:always;break-after:page;}
+.folha:last-child{page-break-after:auto;break-after:auto;}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;border-bottom:4px solid;border-image:linear-gradient(90deg,#C8372D 0 25%,#1E8A45 25% 50%,#2463B5 50% 75%,#F5B800 75%) 1;padding-bottom:6px;}
+header small{font-size:9.5px;letter-spacing:.12em;color:#0E6B3A;font-weight:800;}
+header h2{margin:2px 0 1px;font-size:19px;color:#0B2E1D;}
+header p{margin:0;font-size:11.5px;color:#56625B;}
+.mes{background:#0B2E1D;color:#F5B800;font-weight:800;border-radius:9px;padding:6px 10px;font-size:14px;white-space:nowrap;}
+.mes::first-letter{text-transform:uppercase;}
+.info{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:6px;}
+.info div{background:#E3F1E7;border-radius:8px;padding:5px 8px;}
+.info small{display:block;font-size:9.5px;color:#56625B;font-weight:700;text-transform:uppercase;}
+.info b{font-size:14px;}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;flex:1;}
+.ds{text-align:center;font-size:10.5px;font-weight:800;color:#56625B;}
+.ds.dom{color:#C8372D;}
+.d{border-radius:7px;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px solid transparent;min-height:0;}
+.d b{font-size:13px;line-height:1;} .d span{font-size:10px;font-weight:800;}
+.d.T{background:#DDF1E3;color:#146C3A;} .d.F{background:#FBE6E4;color:#B42D22;border-color:#F2BDB8;}
+.d.V{background:#FDF0D5;color:#8A5A00;} .d.A{background:#EDE4FB;color:#5B21B6;} .d.B{background:#EEF0EE;color:#8a938d;}
+.folgas,.leg{margin:0;font-size:11px;line-height:1.4;} .leg{color:#56625B;font-size:10px;}
+.semdados{padding:30px;text-align:center;}
+</style></head><body>${fichas || '<p class="semdados">Nenhum funcionário com escala neste mês.</p>'}</body></html>`;
+}
+function imprimirIndividual(){
+  const ids = [...document.querySelectorAll('.ind-func:checked')].map(x=> Number(x.value));
+  const mes = document.getElementById('ind-mes').value;
+  const erro = document.getElementById('ind-erro');
+  if(!ids.length){ erro.className = 'nv-msg erro'; erro.textContent = 'Marque pelo menos um funcionário.'; return; }
+  const w = window.open('', '_blank');
+  if(!w){ erro.className = 'nv-msg erro'; erro.textContent = 'O navegador bloqueou a janela de impressão. Permita pop-ups para este site e tente de novo.'; return; }
+  w.document.open(); w.document.write(htmlFichas(ids, mes)); w.document.close();
+  setTimeout(()=>{ try{ w.focus(); w.print(); }catch(e){} }, 400);
+}
+document.addEventListener('click', ev=>{
+  const b = ev.target.closest && ev.target.closest('button'); if(!b) return;
+  if(b.id==='btn-ind') return abrirIndividual([]);
+  if(b.id==='ind-imprimir') return imprimirIndividual();
+  if(b.dataset.indtodos){ const l = [...document.querySelectorAll(`.ind-func[data-setor="${b.dataset.indtodos}"]`)]; const todos = l.every(x=> x.checked); l.forEach(x=> x.checked = !todos); }
+});
+
 // ---------- guia ao passar o mouse sobre um dia da escala ----------
 // Mostra de quem é e qual dia é, e o que acontece ao clicar (evita marcar folga no dia ou na pessoa errada)
 const DIA_NOME = ['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
@@ -2458,6 +2558,7 @@ document.addEventListener('click', ev=>{
     case 'm-fechar': case 'm-cancelar': fecharModal(); break;
     case 'm-excluir': excluir(); break;
     case 'm-limpar-aj': limparAjustesFunc(); break;
+    case 'm-imprimir-ind': { const id = ui.editId; fecharModal(); abrirIndividual([id]); break; }
   }
 });
 document.addEventListener('submit', ev=>{
