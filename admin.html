@@ -942,10 +942,17 @@ function intervalosAuto(d12){
   return out;
 }
 // intervalo de um funcionário no modelo aberto: o escolhido à mão ou o automático
+// texto do intervalo para a escala, relatórios, PDF e Excel (indenizado com horário de referência: "12:00 às 13:00 (indenizado)")
+function txtIntRel(it){ return !it ? '' : it.indenizado ? (it.ref ? it.ref + ' (indenizado)' : it.texto) : it.ini + ' às ' + it.fim; }
 function intervaloDe(e, d12, autoMap){
   if(apoioNo12(e)) return com5x2(()=> intervaloDe(e, null, autoMap && autoMap.__5x2));
   if(e.semIntervalo) return { indenizado:true, semIntervalo:true, texto:'Sem intervalo (indenizado)' };
-  if(modelo12() && semIntervalo12(e.setor, (d12 || distribuicao12())[e.id] ? (d12 || distribuicao12())[e.id].turno : 'dia')) return { indenizado:true, semIntervalo:true, texto: 'Sem intervalo (indenizado)' };
+  if(modelo12() && semIntervalo12(e.setor, (d12 || distribuicao12())[e.id] ? (d12 || distribuicao12())[e.id].turno : 'dia')){
+    // caixas: intervalo indenizado (trabalham as 12h); o horário preenchido no cadastro aparece só nos relatórios
+    const man = e.intervalos && e.intervalos[chaveModelo()];
+    const ref = man && man.ini && man.fim ? { ini: man.ini, fim: man.fim, ref: man.ini + ' às ' + man.fim } : {};
+    return { indenizado:true, semIntervalo:true, texto: 'Sem intervalo (indenizado)', ...ref };
+  }
   if(modelo12() && !modelo40() && cfg12().intervaloIndenizado) return { indenizado:true, texto:'Intervalo indenizado' };
   const manual = e.intervalos && e.intervalos[chaveModelo()];
   if(manual && manual.ini && manual.fim) return { ...manual, auto:false, texto: manual.ini + '-' + manual.fim };
@@ -1599,7 +1606,7 @@ function render(){
     html += `<tr><td class="nome">
       <button class="emp-btn" data-edit="${e.id}" title="Editar funcionário">${esc(e.nome)}</button>
       <div class="meta"><b style="color:var(--ink);">${esc(horarioDe(e, d12))}</b>${tag}</div>
-      ${(()=>{ const it = intervaloDe(e, d12, autoInt); return it ? `<div class="meta">${it.indenizado ? esc(it.texto) : `Intervalo <b style="color:var(--ink);">${esc(it.ini)} às ${esc(it.fim)}</b>${it.auto ? ' (automático)' : ''}`}</div>` : ''; })()}
+      ${(()=>{ const it = intervaloDe(e, d12, autoInt); return it ? `<div class="meta">${it.indenizado ? (it.ref ? `Intervalo <b style="color:var(--ink);">${esc(it.ref)}</b> (indenizado)` : esc(it.texto)) : `Intervalo <b style="color:var(--ink);">${esc(it.ini)} às ${esc(it.fim)}</b>${it.auto ? ' (automático)' : ''}`}</div>` : ''; })()}
       ${c.avisos.length ? `<div class="warn" title="${esc(c.avisos.join('\n'))}">⚠ ${c.avisos.length} aviso${c.avisos.length>1?'s':''}</div>` : ''}
     </td>`;
     dias.forEach(t=>{
@@ -1673,6 +1680,7 @@ function abrirModal(id){
           <div class="field"><label for="m-int-fim">Intervalo: fim</label><input type="time" id="m-int-fim" value="${intManual ? esc(intManual.fim) : ''}"></div>
         </div>
         <div class="horas-box" id="m-horas" aria-live="polite"></div>
+        <div class="hint" id="m-cx-int" hidden style="font-size:12px;background:var(--amber-soft);border-radius:8px;padding:6px 8px;">Caixas: o intervalo continua <b>indenizado</b> (trabalham as 12 horas). O horário preenchido acima aparece só na escala, nos relatórios, no PDF e no Excel. O app da equipe e o aviso do intervalo não mudam.</div>
         <label class="check" id="m-semint-box"><input type="checkbox" id="m-semint" ${e && e.semIntervalo ? 'checked' : ''}> Sem intervalo (indenizado): trabalha as horas corridas</label>
         <div class="hint" style="font-size:11.5px;color:var(--ink-soft);margin-top:-6px;line-height:1.45;">
           ${modelo12() && cfg12().intervaloIndenizado ? 'No 12x36 o intervalo está marcado como indenizado (painel do 12x36).'
@@ -1737,6 +1745,7 @@ function marcarSemIntervalo(){
   if(ls) ls.textContent = 'Saída' + (ap ? ' (5x2)' : real12 ? ' no 12x36' : '');
   const caixa = document.getElementById('m-setor').value === 'caixas' && modelo12();
   document.getElementById('m-semint-box').hidden = caixa; // caixa no 12x36 já trabalha sem intervalo
+  const cx = document.getElementById('m-cx-int'); if(cx) cx.hidden = !caixa;
   ['m-int-ini','m-int-fim'].forEach(id=>{ const i = document.getElementById(id); i.disabled = c.checked && !caixa; if(i.disabled) i.value = ''; });
 }
 // Horas que o funcionário cumpre, com o que está digitado no cadastro (atualiza enquanto digita)
@@ -1760,7 +1769,7 @@ function atualizarHoras(){
         pausa = it && !it.indenizado ? mod(minutos(it.fim) - minutos(it.ini), 1440) : modelo40() ? intervalo40(setor) : modelo12() ? intervalo12Min() : duracaoIntervalo(span);
         origem = 'intervalo automático de ' + fmtH(pausa);
       }
-    } else origem = 'sem intervalo';
+    } else origem = modelo12() && semIntervalo12(setor) ? 'intervalo indenizado (não desconta das horas)' : 'sem intervalo';
     const trab = span - pausa, porSemana = modelo12() ? trab * 3.5 : trab * 5;
     // dias de trabalho no mês aberto (conta folgas, férias e ajustes à mão)
     let mesTxt = '—', dias = 0;
@@ -2282,7 +2291,7 @@ function exportarExcel(){
     lista.forEach(e=>{
       const c = conferir(e, g);
       const itx = intervaloDe(e, d12x, autoX);
-      linhas.push([horarioDe(e, d12x), itx ? (itx.indenizado ? itx.texto : itx.ini + ' às ' + itx.fim) : '-', e.nome,
+      linhas.push([horarioDe(e, d12x), itx ? txtIntRel(itx) : '-', e.nome,
         d12x ? (d12x[e.id].turno==='dia' ? 'Dia' : 'Noite') + ' turma ' + d12x[e.id].turma : diasFixos(e).length ? nomeFixos(e) : e.domingo,
         ...dias.map(t=>{ if(antesInicio(t)) return '—'; const s = valor(g, e.id, t); return s==='V' ? 'FÉRIAS' : s==='A' ? 'ATESTADO' : s==='H' ? 'FERIADO' : letraDia(s); }), c.domF]);
     });
@@ -2417,7 +2426,7 @@ function exportarPdf(meses, setores){
           : ' · dom. ' + e.domingo;
         const hr = partesTurno(horarioDe(e, d12p));
         const itp = intervaloDe(e, d12p, autoPdf);
-        const intTxt = itp ? (itp.indenizado ? (itp.semIntervalo ? '\nSem intervalo\n(indenizado)' : '\nInt. indenizado') : '\nInt. ' + itp.ini + '-' + itp.fim) : '';
+        const intTxt = itp ? (itp.indenizado ? (itp.ref ? '\nInt. ' + itp.ini + '-' + itp.fim + '\n(indenizado)' : itp.semIntervalo ? '\nSem intervalo\n(indenizado)' : '\nInt. indenizado') : '\nInt. ' + itp.ini + '-' + itp.fim) : '';
         body.push([e.nome + '\n' + extra.replace(/^ · /, ''), hr[0] + ' às ' + hr[1] + intTxt, ...dias.map(t=>{ if(antesInicio(t)) return { content: '–', codigo: '-' }; const s = valor(g, e.id, t); return { content: letraDia(s), codigo: AUS(s) ? letraDia(s) : s }; }), String(conferir(e, g).domF)]);
         meta.push({ tipo:'func', n: meta.filter(x=>x.tipo==='func').length });
       });
@@ -3145,7 +3154,7 @@ function montarRelDias(de, ate, setor, ordem, separar, lado){
     filtrarSetor(state.employees, setor).forEach(e=>{
       const it = intervaloDe(e, d12, autoI);
       const d = descreverDia(e, valor(g, e.id, t), t, d12, it);
-      const linha = { nome:e.nome, setor:e.setor, situacao:d.txt, horario:d.h, intervalo:d.i || (it && it.indenizado && d.h ? it.texto : ''), codigo:d.s, turma: d12 ? d12[e.id].turma : '' };
+      const linha = { nome:e.nome, setor:e.setor, situacao:d.txt, horario:d.h, intervalo:d.i || (it && it.indenizado && d.h ? txtIntRel(it) : ''), codigo:d.s, turma: d12 ? d12[e.id].turma : '' };
       (d.s==='F' || AUS(d.s) ? fora : trab).push(linha);
     });
     if(lado){
@@ -3166,7 +3175,7 @@ function montarRelQuadro(setor, ordem, separar, lado){
   lado = lado && !!d12;
   const linhas = filtrarSetor(state.employees, setor).map(e=>{
     const it = intervaloDe(e, d12, autoI);
-    return { nome:e.nome, setor:e.setor, horario: horarioDe(e, d12), intervalo: it ? (it.indenizado ? it.texto : it.ini + ' às ' + it.fim) : '',
+    return { nome:e.nome, setor:e.setor, horario: horarioDe(e, d12), intervalo: txtIntRel(it),
       situacao: lado ? (d12[e.id].turno==='dia' ? 'Dia' : 'Noite') : infoEscala(e, d12, ui.mes), turma: d12 ? d12[e.id].turma : '' };
   });
   if(lado) return { tipo:'quadro', setor, ordem, lado:true, lados: gruposLado(linhas, setor, separar, ordem, ui.mes) };
@@ -3184,9 +3193,9 @@ function montarRelLista(setor, ordem, separar, lado){
     const h = horarioDe(e, d12), [ent, sai] = partesTurno(h), it = intervaloDe(e, d12, autoI);
     return {
       nome: e.nome, setor: e.setor, horario: h, entrada: ent, saida: sai,
-      intIni: it && !it.indenizado ? it.ini : '', intFim: it && !it.indenizado ? it.fim : '',
-      intervalo: it ? (it.indenizado ? it.texto : it.ini + ' às ' + it.fim) : 'Sem intervalo',
-      semInt: !it || it.indenizado, intTexto: it && it.indenizado ? it.texto : (!it ? 'Sem intervalo' : ''),
+      intIni: it && it.ini ? it.ini : '', intFim: it && it.fim ? it.fim + (it.indenizado ? ' (ind.)' : '') : '',
+      intervalo: it ? txtIntRel(it) : 'Sem intervalo',
+      semInt: !it || (it.indenizado && !it.ini), intTexto: it && it.indenizado ? it.texto : (!it ? 'Sem intervalo' : ''),
       turno: d12 ? (d12[e.id].turno==='dia' ? 'Dia' : 'Noite') + (lado ? '' : ' · Turma ' + d12[e.id].turma) : (periodo(e.turno)==='manha' ? 'Manhã' : periodo(e.turno)==='tarde' ? 'Tarde' : 'Noite'),
       turma: d12 ? d12[e.id].turma : '',
     };
