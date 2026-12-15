@@ -140,7 +140,8 @@ main{max-width:1400px;margin:0 auto;padding:18px 20px 60px;display:flex;flex-dir
   .tablewrap table{width:100%;table-layout:fixed;}
   .tablewrap thead th{top:calc(var(--h-top) + var(--h-ctl) + var(--h-sh) + 8px);min-width:0;}
   .tablewrap thead th.nome{width:220px;}
-  .tablewrap thead th:last-child{width:62px;}
+  .tablewrap thead th:last-child{width:70px;}
+  .tablewrap thead th:nth-last-child(2){width:58px;}
   .tablewrap td.c{padding:3px 1px;}
   .tablewrap .cel{width:100%;max-width:28px;}
   .tablewrap tbody .nome,.tablewrap tfoot .nome{position:static;}
@@ -277,6 +278,7 @@ td.antes{color:var(--ink-soft);}
 #tablewrap .cel.hov{outline:3px solid var(--gold);outline-offset:1px;transform:scale(1.12);z-index:3;}
 .cel-guia{position:fixed;z-index:95;pointer-events:none;background:#0B2E1D;color:#fff;border:2px solid var(--gold);border-radius:10px;padding:7px 10px;font-size:12.5px;line-height:1.4;box-shadow:0 8px 24px rgba(0,0,0,.3);max-width:300px;}
 .cel-guia b{color:var(--gold);}
+td.hmes{font-size:13.5px !important;line-height:1.1;} td.hmes small{display:block;font-family:var(--font);font-size:10px;font-weight:600;color:var(--ink-soft);}
 .vagas-n{background:var(--gold);color:var(--on-gold);border-radius:999px;padding:0 7px;margin-left:3px;font-size:12px;}
 .vagas-n:empty{display:none;}
 .vaga{border:1px solid var(--rule);border-left:5px solid var(--gold);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;background:var(--surface-2);}
@@ -1576,7 +1578,7 @@ function render(){
   let html = `<table><thead><tr><th class="nome">Funcionário</th>`;
   const marcaFer = ui.setor === 'apoio';
   dias.forEach(t=>{ const fr = marcaFer && feriado(t); html += `<th class="${diaCls(t)}${fr ? ' fer' : ''}"${fr ? ` title="Feriado: ${esc(fr)}"` : toIso(t)===isoHoje ? ' title="Hoje"' : ''}><span>${toIso(t)===isoHoje ? 'HOJE' : DIA_LETRA[dow(t)]}</span><b>${new Date(t).getUTCDate()}</b></th>`; });
-  html += `<th>Dom. de folga</th></tr></thead><tbody>`;
+  html += `<th>Dom. de folga</th><th class="hcol" title="Horas trabalhadas no mês (dias de trabalho × horas do dia, já com as trocas feitas à mão)">Horas no mês</th></tr></thead><tbody>`;
 
   let perAtual = null;
   lista.forEach(e=>{
@@ -1584,7 +1586,7 @@ function render(){
     if(grp.chave !== perAtual){
       perAtual = grp.chave;
       const n = doSetor.filter(x=>grupoTabela(x, d12).chave===grp.chave).length;
-      html += `<tr class="grp grp-${grp.chave}"><td class="nome">${grp.nome} · ${n}</td><td colspan="${dias.length+1}"></td></tr>`;
+      html += `<tr class="grp grp-${grp.chave}"><td class="nome">${grp.nome} · ${n}</td><td colspan="${dias.length+2}"></td></tr>`;
     }
     const c = conf[e.id];
     const tag = d12 ? `<span class="tag tag-${d12[e.id].turno==='dia'?'a':'noite'}">12x36 · ${d12[e.id].turno==='dia'?'dia':'noite'}</span><button type="button" class="tag tag-turma tag-turma-${d12[e.id].turma}" data-turma="${e.id}" title="Trocar para a turma ${d12[e.id].turma==='A'?'B':'A'} (dias ${diasDaTurma(d12[e.id].turma==='A'?'B':'A', ui.mes)}). Pede confirmação antes.">${esc(nomeTurma(d12[e.id].turma, ui.mes))} ⇄</button>` : (titularSabado(e) ? `<span class="tag tag-fixa">Folga qua e dom</span>`
@@ -1613,14 +1615,15 @@ function render(){
         ? `<td class="c ${diaCls(t)} antes"><button class="cel antes" disabled title="${ddmm(t)}: antes do início da escala (${esc(dataBR(state.inicioEscala))}). A equipe não vê este dia." aria-label="${ddmm(t)}: bloqueado">🔒</button></td>`
         : `<td class="c ${diaCls(t)}"><button class="cel ${s}${ov?' ov':''}${g.base[k]==='H' && s==='T' ? ' fer-trab' : ''}" data-cel="${k}" title="${tip}" ${AUS(s)?'disabled':''}>${txt}</button></td>`;
     });
-    html += `<td class="domf ${c.domF===0?'zero':''}">${c.domF}</td></tr>`;
+    const hm = horasEntre(e, g, g.first, g.last, trabDia(e, d12));
+    html += `<td class="domf ${c.domF===0?'zero':''}">${c.domF}</td><td class="domf hmes" title="${hm.dias} dias de trabalho × ${fmtH(trabDia(e, d12))}">${fmtH(hm.min)}<small>${hm.dias} dias</small></td></tr>`;
   });
   html += `</tbody><tfoot>`;
   periodosSetor.forEach(p=>{
     const min = minimo(ui.setor, p);
     html += `<tr><td class="nome"><div class="lbl"><span>Trabalhando · ${NOME_PERIODO[p]}</span><label>mín.<input type="number" min="0" class="min" id="min-${ui.setor}-${p}" data-min="${p}" value="${min}"></label></div></td>`;
     cobertura[p].forEach((n,i)=>{ html += antesInicio(dias[i]) ? `<td class="c ${diaCls(dias[i])} antes">–</td>` : `<td class="c ${diaCls(dias[i])} ${n<min?'low':''}">${n}</td>`; });
-    html += `<td></td></tr>`;
+    html += `<td></td><td></td></tr>`;
   });
   html += `</tfoot></table>`;
   wrap.innerHTML = html;
@@ -1763,7 +1766,7 @@ function atualizarHoras(){
     let mesTxt = '—', dias = 0;
     if(e){
       const g = gerar(ui.mes);
-      for(let t = g.first; t <= g.last; t += DAY) if(trabalha(valor(g, e.id, t))) dias++;
+      for(let t = Math.max(g.first, inicioT()); t <= g.last; t += DAY) if(trabalha(valor(g, e.id, t))) dias++; // a partir do início da escala
       mesTxt = fmtH(dias * trab);
     }
     const limite = modelo12() ? (modelo40() ? 40 * 60 : 42 * 60) : 42 * 60;
@@ -2190,6 +2193,22 @@ document.addEventListener('click', ev=>{
   if(b.dataset.indtodos){ const l = [...document.querySelectorAll(`.ind-func[data-setor="${b.dataset.indtodos}"]`)]; const todos = l.every(x=> x.checked); l.forEach(x=> x.checked = !todos); }
 });
 
+// ---------- horas trabalhadas na escala (contam as trocas feitas à mão) ----------
+// minutos trabalhados num dia de trabalho: tempo no posto menos o intervalo
+function trabDia(e, d12){
+  if(apoioNo12(e)) return com5x2(()=> trabDia(e, null));
+  const h = horarioDe(e, d12 && d12[e.id] ? d12 : null), [a, b] = partesTurno(h);
+  const it = intervaloDe(e, d12 && d12[e.id] ? d12 : null);
+  const pausa = it && !it.indenizado ? mod(minutos(it.fim) - minutos(it.ini), 1440) : 0;
+  return (mod(minutos(b) - minutos(a), 1440) || 1440) - pausa;
+}
+// dias de trabalho entre duas datas (a partir do início da escala) × horas do dia
+function horasEntre(e, g, de, ate, trab){
+  let n = 0;
+  for(let t = Math.max(de, inicioT(), g.inicio); t <= Math.min(ate, g.lastSun); t += DAY) if(trabalha(valor(g, e.id, t))) n++;
+  return { dias: n, min: n * trab };
+}
+
 // ---------- guia ao passar o mouse sobre um dia da escala ----------
 // Mostra de quem é e qual dia é, e o que acontece ao clicar (evita marcar folga no dia ou na pessoa errada)
 const DIA_NOME = ['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
@@ -2213,8 +2232,21 @@ function mostrarGuia(cel, ev){
   const acao = AUS(atual) ? 'não dá para mudar (vem do RH ou do cadastro)'
     : base==='H' ? (atual==='H' ? 'passa a <b>TRABALHAR no feriado</b>' : 'volta a <b>FOLGAR no feriado</b>')
     : atual==='F' ? 'passa a <b>TRABALHAR</b>' : 'passa a <b>FOLGAR</b>';
+  // efeito do clique nas horas da semana (seg a dom) e do mês
+  let horas = '';
+  if(!AUS(atual)){
+    const calc = ()=>{
+      const trab = trabDia(e, modelo12() ? distribuicao12() : null), seg = t - mod(dow(t) - 1, 7) * DAY;
+      const sem = horasEntre(e, g, seg, seg + 6*DAY, trab), mes = horasEntre(e, g, g.first, g.last, trab);
+      const delta = trabalha(atual) ? -trab : trab;
+      const linha = (rot, x) => `${rot}: ${fmtH(x.min)} → <b>${fmtH(x.min + delta)}</b>`;
+      const passa = ehApoio(e) || !modelo12() ? (sem.min + delta > 42*60 ? ' <span style="color:#FFB4A8">⚠ passa de 42h</span>' : '') : '';
+      return `<br>${linha('Semana ' + ddmm(seg) + ' a ' + ddmm(seg + 6*DAY), sem)}${passa}<br>${linha('Mês', mes)}`;
+    };
+    horas = apoioNo12(e) ? com5x2(calc) : calc();
+  }
   const d = document.createElement('div'); d.id = 'cel-guia'; d.className = 'cel-guia';
-  d.innerHTML = `<b>${esc(e.nome)}</b><br>${DIA_NOME[dow(t)]}, <b>${ddmm(t)}</b> · hoje: ${esc(estado)}${state.overrides[e.id + '|' + iso] ? ' (ajustado à mão)' : ''}<br>Clique: ${acao}`;
+  d.innerHTML = `<b>${esc(e.nome)}</b><br>${DIA_NOME[dow(t)]}, <b>${ddmm(t)}</b> · hoje: ${esc(estado)}${state.overrides[e.id + '|' + iso] ? ' (ajustado à mão)' : ''}<br>Clique: ${acao}${horas}`;
   document.body.appendChild(d);
   moverGuia(ev);
 }
