@@ -266,7 +266,6 @@ tfoot .lbl{display:flex;align-items:center;justify-content:space-between;gap:6px
 .horas-box b{font-family:var(--disp);font-size:20px;color:var(--heading);font-variant-numeric:tabular-nums;line-height:1.1;}
 .horas-box .det{grid-column:1 / -1;font-size:12px;color:var(--ink-soft);}
 .horas-box .det.alerta{color:var(--low);font-weight:600;}
-.horas-box .semanas{line-height:1.6;} .horas-box .sem-passa{color:var(--low);font-weight:700;}
 @media (max-width:520px){ .horas-box{grid-template-columns:1fr 1fr;} }
 .cel.antes{background:var(--surface-2);color:var(--ink-soft);border-color:var(--rule);cursor:not-allowed;font-size:11px;line-height:1;padding:0;filter:grayscale(.3);opacity:.85;}
 td.antes{color:var(--ink-soft);}
@@ -1764,29 +1763,19 @@ function atualizarHoras(){
     } else origem = 'sem intervalo';
     const trab = span - pausa, porSemana = modelo12() ? trab * 3.5 : trab * 5;
     // dias de trabalho no mês aberto (conta folgas, férias e ajustes à mão)
-    let mesTxt = '—', dias = 0; const semanas = [];
+    let mesTxt = '—', dias = 0;
     if(e){
       const g = gerar(ui.mes);
       for(let t = Math.max(g.first, inicioT()); t <= g.last; t += DAY) if(trabalha(valor(g, e.id, t))) dias++; // a partir do início da escala
       mesTxt = fmtH(dias * trab);
-      // semana a semana (seg a dom), com as folgas e trocas que estão na escala
-      const limiteSem = modelo12() ? null : 42 * 60;
-      let ws = Math.max(g.first, inicioT()); ws -= mod(dow(ws) - 1, 7) * DAY;
-      for(; ws <= g.last; ws += 7*DAY){
-        let n = 0;
-        for(let t = Math.max(ws, inicioT()); t <= ws + 6*DAY; t += DAY) if(trabalha(valor(g, e.id, t))) n++;
-        const tot = n * trab, passa = limiteSem && tot > limiteSem + 1;
-        semanas.push(`<span class="${passa ? 'sem-passa' : ''}">${ddmm(ws)} a ${ddmm(ws + 6*DAY)}: <b>${fmtH(tot)}</b> (${n} dia${n===1?'':'s'})${passa ? ' ⚠' : ''}</span>`);
-      }
     }
     const limite = modelo12() ? (modelo40() ? 40 * 60 : 42 * 60) : 42 * 60;
     const alerta = porSemana > limite + 1 ? `⚠ passa de ${limite/60}h por semana` : trab > (modelo12() ? 720 : 600) ? '⚠ muitas horas por dia' : '';
     return `<div><small>No posto</small><b>${fmtH(span)}</b></div>
       <div><small>Trabalhadas/dia</small><b>${fmtH(trab)}</b></div>
-      <div><small>${modelo12() ? 'Média/semana' : 'Semana normal'}</small><b>${fmtH(porSemana)}</b></div>
+      <div><small>${modelo12() ? 'Média/semana' : 'Por semana'}</small><b>${fmtH(porSemana)}</b></div>
       <div><small>${esc(nomeMes(ui.mes).split(' ')[0])}</small><b>${mesTxt}</b></div>
-      <div class="det ${alerta ? 'alerta' : ''}">${esc(origem)} · escala ${esc(nomeModelo())}${e ? ' · ' + dias + ' dias de trabalho no mês' : ''}${alerta ? ' · ' + alerta : ''}</div>
-      ${semanas.length ? `<div class="det semanas"><b>Semanas de ${esc(nomeMes(ui.mes).split(' ')[0])}</b> (com as folgas e trocas da escala): ${semanas.join(' · ')}</div>` : ''}`;
+      <div class="det ${alerta ? 'alerta' : ''}">${esc(origem)} · escala ${esc(nomeModelo())}${e ? ' · ' + dias + ' dias de trabalho no mês' : ''}${alerta ? ' · ' + alerta : ''}</div>`;
   };
   box.innerHTML = setor === 'apoio' && modelo12() ? com5x2(calc) : calc();
 }
