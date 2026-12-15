@@ -757,6 +757,9 @@ document.addEventListener('submit', ev=>{
 const INICIO_PADRAO = '2026-12-15';
 function inicioT(){ return state.inicioEscala ? fromIso(state.inicioEscala) : -Infinity; }
 const antesInicio = t => t < inicioT();
+// Cada funcionário pode ter o dia em que começa a trabalhar (ex.: admitido dia 16, começa dia 17)
+function inicioDe(e){ const p = e && e.inicioTrab ? fromIso(e.inicioTrab) : -Infinity; return Math.max(inicioT(), p); }
+const antesDe = (e, t) => t < inicioDe(e);
 function diasFixos(e){ return e && Array.isArray(e.folgasDias) && e.folgasDias.length ? e.folgasDias.slice(0, 2) : (e && e.folgaFixa ? [5, 6] : []); }
 function nomeFixos(e){ const d = diasFixos(e); return d.length ? 'Folga fixa ' + d.map(i=> DIAS_CURTO[i]).join('/') + (d.length === 1 ? ' + 1 dia' : '') : ''; }
 function modelo12(){ return !SO5x2 && (state.modelo === '12x36' || state.modelo === '12x36-40'); }
@@ -1113,6 +1116,12 @@ function emFerias(e, t){ return !!ausencia(e, t); }
 // ---------- gerador da escala ----------
 // Começa 8 semanas antes do mês pra contagem de dias seguidos e o rodízio virem "aquecidos".
 function gerar(mes){
+  const g = gerar0(mes);
+  g.ini = {}; // dia em que cada um começa a trabalhar: antes disso não conta como trabalho
+  state.employees.forEach(e=>{ if(e.inicioTrab) g.ini[e.id] = fromIso(e.inicioTrab); });
+  return g;
+}
+function gerar0(mes){
   const [y,m] = mes.split('-').map(Number);
   const first = Date.UTC(y, m-1, 1);
   const last = Date.UTC(y, m, 0);
@@ -1229,6 +1238,7 @@ function gerar(mes){
 }
 
 function valor(g, id, t){
+  if(g.ini && g.ini[id] && t < g.ini[id]) return 'X'; // ainda não começou a trabalhar
   const k = id + '|' + toIso(t);
   const b = g.base[k] || 'T';
   if(AUS(b)) return b;
@@ -1239,7 +1249,7 @@ function valor(g, id, t){
 function conferir(e, g){
   if(apoioNo12(e)) return com5x2(()=> conferir(e, g));
   const avisos = [];
-  const ini = inicioT();
+  const ini = inicioDe(e);
   for(let ws = g.firstMon; ws <= g.lastSun; ws += 7*DAY){
     if(ws < ini) continue; // semanas antes do início da escala não contam
     let f=0, v=0;
@@ -1605,7 +1615,7 @@ function render(){
       + (rvTela && rvTela.ids.includes(e.id) ? `<span class="tag tag-noite">Turma ${rvTela.t1.dia===e.id||rvTela.t1.noite===e.id?'1':'2'} fim de semana</span>` : '');
     html += `<tr><td class="nome">
       <button class="emp-btn" data-edit="${e.id}" title="Editar funcionário">${esc(e.nome)}</button>
-      <div class="meta"><b style="color:var(--ink);">${esc(horarioDe(e, d12))}</b>${tag}</div>
+      <div class="meta"><b style="color:var(--ink);">${esc(horarioDe(e, d12))}</b>${tag}${e.inicioTrab && fromIso(e.inicioTrab) > Date.now() - 7*DAY ? `<span class="tag tag-fixa" title="Começa a trabalhar nesta data">Começa ${esc(dataBR(e.inicioTrab).slice(0,5))}</span>` : ''}</div>
       ${(()=>{ const it = intervaloDe(e, d12, autoInt); return it ? `<div class="meta">${it.indenizado ? (it.ref ? `Intervalo <b style="color:var(--ink);">${esc(it.ref)}</b> (indenizado)` : esc(it.texto)) : `Intervalo <b style="color:var(--ink);">${esc(it.ini)} às ${esc(it.fim)}</b>${it.auto ? ' (automático)' : ''}`}</div>` : ''; })()}
       ${c.avisos.length ? `<div class="warn" title="${esc(c.avisos.join('\n'))}">⚠ ${c.avisos.length} aviso${c.avisos.length>1?'s':''}</div>` : ''}
     </td>`;
@@ -1618,8 +1628,8 @@ function render(){
       const tip = d12
         ? `${ddmm(t)}: ${s==='D'?'plantão do dia, '+horarioDe(e, d12):s==='N'?'plantão da noite, '+horarioDe(e, d12):s==='F'?'folga':'férias'}${ov?' (ajustado à mão)':''}`
         : `${ddmm(t)}: ${s==='H'?'feriado ('+feriado(t)+'), folga. Clique para marcar que trabalha':g.base[k]==='H'&&s==='T'?'trabalha no feriado ('+feriado(t)+')':s==='T'?'trabalha no turno dele':s==='N'?'noite, '+noite:s==='D'?'plantão do domingo, 07:00 às 19:00':s==='C'?'cobre o caixa à noite, 22:00 às 06:00':s==='F'?'folga':'férias'}${ov?' (ajustado à mão)':''}`;
-      html += antesInicio(t)
-        ? `<td class="c ${diaCls(t)} antes"><button class="cel antes" disabled title="${ddmm(t)}: antes do início da escala (${esc(dataBR(state.inicioEscala))}). A equipe não vê este dia." aria-label="${ddmm(t)}: bloqueado">🔒</button></td>`
+      html += antesDe(e, t)
+        ? `<td class="c ${diaCls(t)} antes"><button class="cel antes" disabled title="${ddmm(t)}: ${antesInicio(t) ? 'antes do início da escala (' + esc(dataBR(state.inicioEscala)) + ')' : 'antes de ' + esc(e.nome.split(' ')[0]) + ' começar a trabalhar (' + esc(dataBR(e.inicioTrab)) + ')'}. A equipe não vê este dia." aria-label="${ddmm(t)}: bloqueado">🔒</button></td>`
         : `<td class="c ${diaCls(t)}"><button class="cel ${s}${ov?' ov':''}${g.base[k]==='H' && s==='T' ? ' fer-trab' : ''}" data-cel="${k}" title="${tip}" ${AUS(s)?'disabled':''}>${txt}</button></td>`;
     });
     const hm = horasEntre(e, g, g.first, g.last, trabDia(e, d12));
@@ -1719,6 +1729,8 @@ function abrirModal(id){
             </select></div>
         </div>
         <div class="row2">
+          <div class="field" style="grid-column:1 / -1;"><label for="m-inicio">Começa a trabalhar em</label><input type="date" id="m-inicio" value="${e?esc(e.inicioTrab||''):''}">
+            <div class="hint">Para funcionário novo: os dias antes desta data ficam com cadeado e não contam como trabalho. Em branco = já trabalha.</div></div>
           <div class="field"><label for="m-fer-ini">Férias: início</label><input type="date" id="m-fer-ini" value="${e?esc(e.feriasIni||''):''}"></div>
           <div class="field"><label for="m-fer-fim">Férias: fim</label><input type="date" id="m-fer-fim" value="${e?esc(e.feriasFim||''):''}"></div>
         </div>
@@ -1775,7 +1787,7 @@ function atualizarHoras(){
     let mesTxt = '—', dias = 0;
     if(e){
       const g = gerar(ui.mes);
-      for(let t = Math.max(g.first, inicioT()); t <= g.last; t += DAY) if(trabalha(valor(g, e.id, t))) dias++; // a partir do início da escala
+      for(let t = Math.max(g.first, inicioDe(e)); t <= g.last; t += DAY) if(trabalha(valor(g, e.id, t))) dias++; // a partir do início dele na escala
       mesTxt = fmtH(dias * trab);
     }
     const limite = modelo12() ? (modelo40() ? 40 * 60 : 42 * 60) : 42 * 60;
@@ -1832,7 +1844,7 @@ function salvarModal(ev){
   if(feriasIni && feriasFim < feriasIni){ alert('A data de fim das férias está antes do início.'); return; }
   const id = ui.editId || (Math.max(0, ...state.employees.map(x=>x.id)) + 1);
   const domingo = document.getElementById('m-domingo').value || grupoMenosUsado(setor, turno, id);
-  const dados = { id, nome, setor, turno, folgaFixa, folgasDias, feriasIni, feriasFim, domingo, h12, intervalos, semIntervalo,
+  const dados = { id, nome, setor, turno, folgaFixa, folgasDias, inicioTrab: document.getElementById('m-inicio').value || '', feriasIni, feriasFim, domingo, h12, intervalos, semIntervalo,
                   funcao: setor === 'apoio' ? document.getElementById('m-funcao').value : '' };
   const selRH = document.getElementById('m-rh');
   const rhAntes = e0 ? (e0.rh || '') : '';
@@ -2006,6 +2018,7 @@ function preencherVaga(id){
       <div class="vaga"><span class="v-h">${esc(v.ini)} às ${esc(v.fim)}</span><div class="v-det">${esc(rotuloVaga(v))}${v.intIni ? ' · intervalo ' + esc(v.intIni) + ' às ' + esc(v.intFim) : ''}</div></div>
       ${doRH.length ? `<div class="field"><label for="v-rh">Funcionário aprovado no RH</label><select id="v-rh"><option value="">Digitar o nome</option>${doRH.map(p=>`<option value="${esc(p.id)}">${esc(p.nome)}${p.cargo ? ' · ' + esc(p.cargo) : ''}</option>`).join('')}</select></div>` : ''}
       <div class="field"><label for="v-nome">Nome completo do funcionário</label><input id="v-nome" autocomplete="off"></div>
+      <div class="field"><label for="v-inicio">Começa a trabalhar em</label><input type="date" id="v-inicio"><div class="hint">Em branco = já trabalha.</div></div>
       <input type="hidden" id="v-pid" value="${esc(v.id)}">
       <div class="nv-msg" id="v-erro2"></div>
       <div class="modal-actions"><button type="button" class="btn btn-light" id="v-voltar">Voltar</button><button type="submit" class="btn btn-amber">Colocar na escala</button></div>
@@ -2020,7 +2033,7 @@ async function confirmarPreencher(ev){
   const erro = m => { const e = document.getElementById('v-erro2'); e.className = 'nv-msg erro'; e.textContent = m; };
   if(normNome(nome).split(' ').length < 2) return erro('Informe o nome completo.');
   if(naEscala(nome)) return erro('Já existe um funcionário com esse nome na escala.');
-  const e = criarDaVaga(v, nome, p ? (p.rh || '') : '');
+  const e = criarDaVaga(v, nome, p ? (p.rh || '') : ''); e.inicioTrab = document.getElementById('v-inicio').value || '';
   if(typeof aplicarRosterRH === 'function') aplicarRosterRH();
   salvar(); render();
   if(p){ try{ await api('rhResolver', { id: p.id, status: 'feito' }); rhPend = rhPend.filter(x=> x.id !== p.id); const b = document.getElementById('btn-rh'); if(b){ b.hidden = !rhPend.length; document.getElementById('rh-n').textContent = rhPend.length; } }catch(x){} }
@@ -2214,7 +2227,7 @@ function trabDia(e, d12){
 // dias de trabalho entre duas datas (a partir do início da escala) × horas do dia
 function horasEntre(e, g, de, ate, trab){
   let n = 0;
-  for(let t = Math.max(de, inicioT(), g.inicio); t <= Math.min(ate, g.lastSun); t += DAY) if(trabalha(valor(g, e.id, t))) n++;
+  for(let t = Math.max(de, inicioDe(e), g.inicio); t <= Math.min(ate, g.lastSun); t += DAY) if(trabalha(valor(g, e.id, t))) n++;
   return { dias: n, min: n * trab };
 }
 
@@ -2293,7 +2306,7 @@ function exportarExcel(){
       const itx = intervaloDe(e, d12x, autoX);
       linhas.push([horarioDe(e, d12x), itx ? txtIntRel(itx) : '-', e.nome,
         d12x ? (d12x[e.id].turno==='dia' ? 'Dia' : 'Noite') + ' turma ' + d12x[e.id].turma : diasFixos(e).length ? nomeFixos(e) : e.domingo,
-        ...dias.map(t=>{ if(antesInicio(t)) return '—'; const s = valor(g, e.id, t); return s==='V' ? 'FÉRIAS' : s==='A' ? 'ATESTADO' : s==='H' ? 'FERIADO' : letraDia(s); }), c.domF]);
+        ...dias.map(t=>{ if(antesDe(e, t)) return '—'; const s = valor(g, e.id, t); return s==='V' ? 'FÉRIAS' : s==='A' ? 'ATESTADO' : s==='H' ? 'FERIADO' : letraDia(s); }), c.domF]);
     });
     linhas.push([]);
     periodosCobertura(lista).forEach(p=>{
@@ -2427,7 +2440,7 @@ function exportarPdf(meses, setores){
         const hr = partesTurno(horarioDe(e, d12p));
         const itp = intervaloDe(e, d12p, autoPdf);
         const intTxt = itp ? (itp.indenizado ? (itp.ref ? '\nInt. ' + itp.ini + '-' + itp.fim + '\n(indenizado)' : itp.semIntervalo ? '\nSem intervalo\n(indenizado)' : '\nInt. indenizado') : '\nInt. ' + itp.ini + '-' + itp.fim) : '';
-        body.push([e.nome + '\n' + extra.replace(/^ · /, ''), hr[0] + ' às ' + hr[1] + intTxt, ...dias.map(t=>{ if(antesInicio(t)) return { content: '–', codigo: '-' }; const s = valor(g, e.id, t); return { content: letraDia(s), codigo: AUS(s) ? letraDia(s) : s }; }), String(conferir(e, g).domF)]);
+        body.push([e.nome + '\n' + extra.replace(/^ · /, ''), hr[0] + ' às ' + hr[1] + intTxt, ...dias.map(t=>{ if(antesDe(e, t)) return { content: '–', codigo: '-' }; const s = valor(g, e.id, t); return { content: letraDia(s), codigo: AUS(s) ? letraDia(s) : s }; }), String(conferir(e, g).domF)]);
         meta.push({ tipo:'func', n: meta.filter(x=>x.tipo==='func').length });
       });
       periodosCobertura(lista).forEach(p=>{
@@ -2873,6 +2886,7 @@ function escolherBackup(){
 // Descreve o que a pessoa faz em cada dia, com o horário daquele dia
 function descreverDia(e, s, t, d12, it){
   if(s==='F') return { s, txt:'Folga', h:'', i:'' };
+  if(s==='X') return { s:'F', txt:'Ainda não começou a trabalhar', h:'', i:'' };
   if(s==='V') return { s, txt:'Férias', h:'', i:'' };
   if(s==='A') return { s, txt:'Atestado médico', h:'', i:'' };
   if(s==='H') return { s:'F', txt:'Feriado · ' + feriado(t), h:'', i:'' }; // nos apps aparece como folga, com o nome do feriado
@@ -2911,7 +2925,7 @@ function montarPublicacao(mes){
   state.employees.forEach(e=>{
     const it = intervaloDe(e, d12, autoI);
     const dias = [];
-    for(let t = Math.max(g.first, inicioT()); t <= g.last; t += DAY){ // a equipe só vê a partir do início da escala
+    for(let t = Math.max(g.first, inicioDe(e)); t <= g.last; t += DAY){ // a equipe só vê a partir do início (da escala ou dele)
       const d = descreverDia(e, valor(g, e.id, t), t, d12, it);
       if(g0 && AUS(d.s) && (emFeriasRH(e, t) || emAtestadoRH(e, t)) && !emFeriasManual(e, t)){
         const o = descreverDia(e, valor(g0, e.id, t), t, d12, it);
@@ -3844,6 +3858,8 @@ function abrirRH(msg){
         <div class="field"><label>Setor</label><select data-rhsetor="${esc(p.id)}"><option value="pista"${st==='pista'?' selected':''}>Pista</option><option value="caixas"${st==='caixas'?' selected':''}>Caixas</option><option value="apoio"${st==='apoio'?' selected':''}>Escritório e apoio (5x2)</option></select></div>
         <div class="field"><label>Horário no 5x2</label><select data-rhturno="${esc(p.id)}">${TURNOS.map(t=>`<option${t==='06:00 às 14:00'?' selected':''}>${esc(t)}</option>`).join('')}</select></div>
       </div>
+      <div class="field" style="margin-top:6px"><label>Começa a trabalhar em</label><input type="date" data-rhinicio="${esc(p.id)}" value="${esc(p.admissao || '')}">
+        <div class="hint">Os dias antes ficam com cadeado e não contam como trabalho. Em branco = já trabalha.</div></div>
       ${(state.vagas||[]).length ? `<div class="field" style="margin-top:6px"><label>Usar uma vaga (já entra com horário, intervalo e turma)</label><select data-rhvaga="${esc(p.id)}"><option value="">Não usar vaga</option>${ordenarVagas(state.vagas).map(v=>`<option value="${esc(v.id)}"${v.setor===st && state.vagas.filter(x=>x.setor===st).length===1?' selected':''}>${esc(rotuloVaga(v))}</option>`).join('')}</select></div>` : ''}
       <div class="rh-acoes"><button class="btn btn-amber" data-rhadd="${esc(p.id)}">Adicionar à escala</button><button class="btn btn-light" data-rhign="${esc(p.id)}">Não entra na escala</button></div></div>`;
   };
@@ -3899,15 +3915,16 @@ document.addEventListener('click', async ev=>{
     if(b.dataset.rhadd){
       if(naEscala(p.nome)) return resolverRH(id, 'feito', p.nome + ' já estava na escala.');
       const selV = document.querySelector(`[data-rhvaga="${id}"]`), vg = selV && selV.value ? (state.vagas||[]).find(v=> v.id===selV.value) : null;
+      const inicioRH = (document.querySelector(`[data-rhinicio="${id}"]`) || {}).value || '';
       if(vg){
-        const novo = criarDaVaga(vg, p.nome, p.rh || '');
+        const novo = criarDaVaga(vg, p.nome, p.rh || ''); novo.inicioTrab = inicioRH;
         aplicarRosterRH(); salvar(); render();
         return resolverRH(id, 'feito', p.nome + ' entrou na escala na vaga ' + rotuloVaga(vg) + '. Publique de novo para ele ver.');
       }
       const setor = document.querySelector(`[data-rhsetor="${id}"]`).value, turno = document.querySelector(`[data-rhturno="${id}"]`).value;
       const nid = Math.max(0, ...state.employees.map(x=>x.id)) + 1;
       state.employees.push({ id:nid, nome:normNome(p.nome), setor, turno, folgaFixa: setor==='apoio', feriasIni:'', feriasFim:'', domingo: grupoMenosUsado(setor, turno, nid), h12:null, intervalos:{}, rh: p.rh || '',
-        funcao: setor==='apoio' ? funcaoDoCargo(p.cargo) : '' });
+        funcao: setor==='apoio' ? funcaoDoCargo(p.cargo) : '', inicioTrab: inicioRH });
       aplicarRosterRH();
       salvar(); render();
       return resolverRH(id, 'feito', p.nome + ' entrou na escala (' + SETORES[setor] + ', ' + turno + ').');
