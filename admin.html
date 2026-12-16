@@ -324,6 +324,10 @@ td.hmes{font-size:13.5px !important;line-height:1.1;} td.hmes small{display:bloc
 .dash-graf{overflow-x:auto;}
 .dash-graf svg{display:block;min-width:720px;width:100%;height:auto;}
 .dash-graf rect.hit{cursor:crosshair;}
+/* coluna sob o mouse fica verde (trabalhando) e verde-claro (intervalo) */
+.dash-graf rect.b-trab.on{fill:#1E8A45;} .dash-graf rect.b-pausa.on{fill:#7CCB98;}
+.tl .tr:hover .bar{background:#1E8A45;} .tl .tr:hover .pausa{background:#7CCB98;}
+.tl .tr:hover, .tl .tr:hover + *, .tl .nm:hover{cursor:default;}
 .dash-graf .g-linha{stroke:var(--rule);} .dash-graf .g-base{stroke:var(--rule-strong);} .dash-graf .g-txt{fill:var(--ink-soft);}
 .dash-tip{position:fixed;z-index:90;pointer-events:none;background:#14201A;color:#fff;font-size:12.5px;line-height:1.45;border-radius:9px;padding:8px 10px;max-width:280px;box-shadow:0 6px 20px rgba(0,0,0,.25);}
 .dash-tip b{font-variant-numeric:tabular-nums;}
@@ -3571,8 +3575,8 @@ function graficoDash(serie, titulo){
   for(let h = 0; h <= 24; h += 2) g += `<text x="${L + h*60/DASH_PASSO*cw}" y="${H-8}" text-anchor="middle" font-size="11" class="g-txt">${String(h).padStart(2,'0')}h</text>`;
   serie.forEach((x, k)=>{
     const X = L + k*cw + 0.5, w = Math.max(1, cw - 1.5), t = x.trab.length, p = x.pausa.length;
-    if(t) g += `<rect x="${X}" y="${y(t)}" width="${w}" height="${base - y(t)}" fill="${COR_TRAB}" rx="1.5"/>`;
-    if(p) g += `<rect x="${X}" y="${y(t+p)}" width="${w}" height="${y(t) - y(t+p) - (t?1.5:0)}" fill="${COR_PAUSA}" rx="1.5"/>`;
+    if(t) g += `<rect class="b-trab" data-b="${k}" x="${X}" y="${y(t)}" width="${w}" height="${base - y(t)}" fill="${COR_TRAB}" rx="1.5"/>`;
+    if(p) g += `<rect class="b-pausa" data-b="${k}" x="${X}" y="${y(t+p)}" width="${w}" height="${y(t) - y(t+p) - (t?1.5:0)}" fill="${COR_PAUSA}" rx="1.5"/>`;
     g += `<rect class="hit" data-k="${k}" x="${L + k*cw}" y="${T}" width="${cw}" height="${H-T-B}" fill="transparent"/>`;
   });
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(titulo)}">${g}</svg>`;
@@ -3670,7 +3674,9 @@ function fecharDash(){ const d = document.getElementById('dash-tela'); if(d) d.r
 function dicaDash(ev){
   const r = ev.target.closest && ev.target.closest('rect.hit');
   let tip = document.getElementById('dash-tip');
+  document.querySelectorAll('.dash-graf rect.on').forEach(x=> x.classList.remove('on'));
   if(!r || !dashUlt){ if(tip) tip.remove(); return; }
+  r.closest('svg').querySelectorAll(`rect[data-b="${r.dataset.k}"]`).forEach(x=> x.classList.add('on'));
   const st = r.closest('.dash-graf').dataset.st, x = dashUlt.series[st][Number(r.dataset.k)];
   if(!tip){ tip = document.createElement('div'); tip.id = 'dash-tip'; tip.className = 'dash-tip'; document.body.appendChild(tip); }
   const nomes = l => l.map(p=>esc(curto(p.nome))).join(', ');
